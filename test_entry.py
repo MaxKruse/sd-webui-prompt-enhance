@@ -368,6 +368,29 @@ def test_process_disabled():
     check("no spawn when disabled", _spawn_calls["n"] == 0, repr(_spawn_calls["n"]))
 
 
+def test_metadata_callback_ordering():
+    print("\n[metadata.ini] callback-ordering names match the host's add_callback format")
+    import configparser
+    parser = configparser.ConfigParser()
+    parser.read(_EXT_ROOT / "metadata.ini", encoding="utf-8")
+    sections = [s for s in parser.sections() if s.startswith("callbacks/")]
+    check("exactly one callback-ordering section", len(sections) == 1, repr(sections))
+    if len(sections) != 1:
+        return
+    # The host builds callback names as {canonical}/{basename(script file)}/
+    # {category}/{class} (modules/script_callbacks.py add_callback) - with no
+    # directory segments. sort_callbacks matches section names against those
+    # names exactly, so a section that carries a directory segment (e.g. an
+    # extra "scripts/") is silently ignored - the ordering pin is a no-op.
+    canonical = parser.get("Extension", "Name", fallback="").strip().lower()
+    expected = f"callbacks/{canonical}/prompt_enhancer.py/script_process/LlamaServerEnhance"
+    check("section name carries no directory segment", sections[0] == expected,
+          f"{sections[0]!r} != {expected!r}")
+    after = parser.get(sections[0], "After", fallback="")
+    check("After targets DP's constructed callback name (no directory segment)",
+          after == "sd-dynamic-prompts/dynamic_prompting.py/script_process/Script", repr(after))
+
+
 def main():
     print("entry tests (host stubbed, real entry under test)")
     test_process_happy_path()
@@ -375,6 +398,7 @@ def main():
     test_test_server_busy_while_enhancement_running()
     test_test_server_blocked_during_generation_job()
     test_process_disabled()
+    test_metadata_callback_ordering()
     print(f"\n=== Results: {passed} passed, {failed} failed ===")
     sys.exit(1 if failed else 0)
 
