@@ -72,6 +72,15 @@ def test_request_timeout():
     set_opts(llama_enhance_timeout="abc")
     check("non-numeric falls back to the default", o.read_request_timeout() == float(DEFAULT_REQUEST_TIMEOUT),
           repr(o.read_request_timeout()))
+    set_opts(llama_enhance_timeout="inf")
+    check("inf falls back to the default", o.read_request_timeout() == float(DEFAULT_REQUEST_TIMEOUT),
+          repr(o.read_request_timeout()))
+    set_opts(llama_enhance_timeout="nan")
+    check("nan falls back to the default", o.read_request_timeout() == float(DEFAULT_REQUEST_TIMEOUT),
+          repr(o.read_request_timeout()))
+    set_opts(llama_enhance_timeout=float("inf"))
+    check("float inf falls back to the default", o.read_request_timeout() == float(DEFAULT_REQUEST_TIMEOUT),
+          repr(o.read_request_timeout()))
     set_opts()
     check("missing option falls back to the default", o.read_request_timeout() == float(DEFAULT_REQUEST_TIMEOUT),
           repr(o.read_request_timeout()))
@@ -88,6 +97,12 @@ def test_startup_timeout():
           repr(o.read_startup_timeout()))
     set_opts(llama_enhance_startup_timeout=-1)
     check("negative falls back to the default", o.read_startup_timeout() == float(_SERVER_STARTUP_TIMEOUT),
+          repr(o.read_startup_timeout()))
+    set_opts(llama_enhance_startup_timeout="inf")
+    check("inf falls back to the default", o.read_startup_timeout() == float(_SERVER_STARTUP_TIMEOUT),
+          repr(o.read_startup_timeout()))
+    set_opts(llama_enhance_startup_timeout="nan")
+    check("nan falls back to the default", o.read_startup_timeout() == float(_SERVER_STARTUP_TIMEOUT),
           repr(o.read_startup_timeout()))
     set_opts()
     check("missing option falls back to the default", o.read_startup_timeout() == float(_SERVER_STARTUP_TIMEOUT),

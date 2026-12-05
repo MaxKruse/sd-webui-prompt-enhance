@@ -73,17 +73,18 @@ def resolve_auto_preset(
 
     forge_key = forge_preset.lower()
 
-    # Direct mapping (e.g. "zit" → "z-image-turbo")
-    if forge_key in FORGE_TO_PRESET_MAP:
-        return FORGE_TO_PRESET_MAP[forge_key]
-
-    # Flux family: check checkpoint name for variant override
+    # Flux family first: a checkpoint-name override refines the base flux
+    # preset. It must run before the direct map lookup - "flux" is itself a
+    # map key, so the lookup would return the base preset and leave the
+    # override unreachable.
     if forge_key == "flux" and checkpoint_name:
         ckpt_lower = checkpoint_name.lower()
         for substring, preset_name in FLUX_CHECKPOINT_OVERRIDES:
             if substring in ckpt_lower:
                 return preset_name
-        # Default flux preset
-        return FORGE_TO_PRESET_MAP.get("flux")
+
+    # Direct mapping (e.g. "zit" → "z-image-turbo")
+    if forge_key in FORGE_TO_PRESET_MAP:
+        return FORGE_TO_PRESET_MAP[forge_key]
 
     return None

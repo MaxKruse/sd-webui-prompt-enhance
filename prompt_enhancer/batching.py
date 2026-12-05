@@ -26,6 +26,7 @@ from prompt_enhancer.client import (
     _completion_payload,
     _describe_error,
     _is_transient_error,
+    _parse_completion_response,
     _print_lock,
     _retry_backoff,
 )
@@ -66,17 +67,7 @@ async def _send_chat_request_async(
                     body = "<unreadable>"
                 raise
             result = await resp.json(content_type=None)
-            content = result["choices"][0]["message"]["content"]
-
-            usage = result.get("usage", {})
-            completion_tokens = usage.get("completion_tokens", usage.get("predicted_n", 0))
-            timings = result.get("timings", {})
-            return ChatResult(
-                content=content.strip() if content else None,
-                completion_tokens=completion_tokens,
-                prompt_ms=timings.get("prompt_ms", 0),
-                predicted_ms=timings.get("predicted_ms", 0),
-            ), None, None
+            return _parse_completion_response(result), None, None
     except aiohttp.ClientResponseError as exc:
         return None, _clean_http_error(exc.status, body), exc
     except Exception as exc:

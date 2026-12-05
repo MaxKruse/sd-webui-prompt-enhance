@@ -12,6 +12,7 @@ host-independent so the logic can be tested standalone.
 from __future__ import annotations
 
 import logging
+import math
 
 from modules import shared
 from prompt_enhancer.client import DEFAULT_REQUEST_TIMEOUT
@@ -32,12 +33,13 @@ logger = logging.getLogger(__name__)
 
 
 def _coerce_timeout(value, default: float, option_name: str) -> float:
-    """Coerce a settings timeout to a positive float (seconds).
+    """Coerce a settings timeout to a positive, finite float (seconds).
 
-    Missing, non-numeric, zero or negative values fall back to the default
-    with a warning - a non-positive timeout would make the wait loop expire
-    immediately or silently change behavior (``or``-based defaults treat 0
-    as "unset" but let negatives through).
+    Missing, non-numeric, zero, negative or non-finite (inf/nan) values fall
+    back to the default with a warning - a non-positive timeout would make
+    the wait loop expire immediately or silently change behavior (``or``-
+    based defaults treat 0 as "unset" but let negatives through), and inf
+    means "wait forever" while nan breaks every timeout comparison.
     """
     try:
         seconds = float(value)
@@ -46,9 +48,9 @@ def _coerce_timeout(value, default: float, option_name: str) -> float:
             "Invalid %s value %r - falling back to %ss", option_name, value, default,
         )
         return float(default)
-    if seconds <= 0:
+    if seconds <= 0 or not math.isfinite(seconds):
         logger.warning(
-            "Invalid %s value %r (must be positive) - falling back to %ss",
+            "Invalid %s value %r (must be a positive, finite number) - falling back to %ss",
             option_name, value, default,
         )
         return float(default)

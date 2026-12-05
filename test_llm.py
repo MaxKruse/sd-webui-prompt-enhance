@@ -244,16 +244,18 @@ def test_batch(
         f"(server slots: {slot_count}, cross-bucket variation enabled) ..."
     )
     start = time.monotonic()
-    results = _batch_chat_completions(
-        base_url, model_name, system_prompt, prompts_to_enhance,
-        max_concurrent=bucket_size,
-        request_timeout=request_timeout,
-        vary_across_buckets=True,
-    )
-    elapsed = time.monotonic() - start
-
-    # Kill the server
-    _kill_server(server_proc)
+    try:
+        results = _batch_chat_completions(
+            base_url, model_name, system_prompt, prompts_to_enhance,
+            max_concurrent=bucket_size,
+            request_timeout=request_timeout,
+            vary_across_buckets=True,
+        )
+    finally:
+        # Kill the server even if the batch raised: never leak a
+        # GPU-resident llama-server from the test harness.
+        elapsed = time.monotonic() - start
+        _kill_server(server_proc)
 
     # Display results
     result_map = {idx: chat_result for idx, chat_result in results}

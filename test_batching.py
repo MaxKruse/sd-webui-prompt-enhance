@@ -310,6 +310,37 @@ def test_failed_bucket_falls_back_to_original():
         check("bucket 3 references bucket 2's outputs", len(later) == 2, f"got {len(later)}")
 
 
+def test_parse_completion_response():
+    print("\n=== _parse_completion_response (shared by sync + async paths) ===")
+    try:
+        from prompt_enhancer.client import _parse_completion_response
+    except ImportError as exc:
+        check("client exposes the shared response parser", False, repr(exc))
+        return
+    check("client exposes the shared response parser", True)
+
+    result = _parse_completion_response({
+        "choices": [{"message": {"role": "assistant", "content": "  enhanced prompt  "}}],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+        "timings": {"prompt_ms": 1.0, "predicted_ms": 2.0},
+    })
+    check("content stripped", result.content == "enhanced prompt", repr(result.content))
+    check("completion_tokens from usage", result.completion_tokens == 5, repr(result.completion_tokens))
+    check("timings extracted", (result.prompt_ms, result.predicted_ms) == (1.0, 2.0),
+          repr((result.prompt_ms, result.predicted_ms)))
+
+    legacy = _parse_completion_response({
+        "choices": [{"message": {"content": "x"}}],
+        "usage": {"predicted_n": 7},
+    })
+    check("legacy predicted_n fallback", legacy.completion_tokens == 7, repr(legacy.completion_tokens))
+    check("missing usage/timings -> zeros", (legacy.prompt_ms, legacy.predicted_ms) == (0, 0),
+          repr((legacy.prompt_ms, legacy.predicted_ms)))
+
+    empty = _parse_completion_response({"choices": [{"message": {"content": ""}}]})
+    check("empty content -> None", empty.content is None, repr(empty.content))
+
+
 def main():
     test_plan_buckets()
     test_reference_block()
@@ -318,6 +349,7 @@ def main():
     test_bucket_barrier_and_reference()
     test_no_reference_by_default()
     test_failed_bucket_falls_back_to_original()
+    test_parse_completion_response()
 
     print()
     print(f"=== Results: {passed} passed, {failed} failed ===")

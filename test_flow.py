@@ -19,7 +19,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from prompt_enhancer.flow import FlowContext, run_once, run_per_image
-from prompt_enhancer.server import _WARMUP_PROMPT as WARMUP
+from prompt_enhancer.server import _discover_slot_count, _WARMUP_PROMPT as WARMUP
 
 passed = 0
 failed = 0
@@ -56,8 +56,10 @@ class _FakeHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path.startswith("/v1/models"):
-            self._send(200, {"data": [{"id": "fake-model.gguf"}]})
+            model_id = getattr(self.server, "model_id", "fake-model.gguf")
+            self._send(200, {"data": [{"id": model_id}]})
         elif self.path.startswith("/slots"):
+            self.server.slots_paths.append(self.path)
             self._send(200, [1, 2])
         else:
             self._send(404, {"error": "not found"})
@@ -86,6 +88,8 @@ class _FakeHandler(BaseHTTPRequestHandler):
 def _start_fake_server(respond: dict):
     server = ThreadingHTTPServer(("127.0.0.1", 0), _FakeHandler)
     server.respond = respond
+    server.model_id = "fake-model.gguf"
+    server.slots_paths: list[str] = []
     server.seen: list[str] = []
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -111,6 +115,7 @@ def _make_ctx(
     spawn=None,
     log=None,
     kill=None,
+    info=None,
 ) -> FlowContext:
     return FlowContext(
         system_prompt="SYS",
@@ -126,7 +131,7 @@ def _make_ctx(
         kill=kill or (lambda sp: None),
         log=log or (lambda msg: None),
         out=lambda msg: None,
-        info=lambda msg: None,
+        info=info or (lambda msg: None),
     )
 
 
@@ -292,6 +297,96 @@ def test_per_image_all_empty_and_no_spawn():
         server.server_close()
 
 
+def test_per_image_model_name_with_space():
+    print("\n[run_per_image] model filename with a space: /slots discovery must not crash the generation")
+    base_url, server = _start_fake_server({
+        WARMUP: ("ok", 200),
+        "alpha": ("enhanced alpha", 200),
+    })
+    server.model_id = "my fake model.gguf"
+    try:
+        # Direct: discovery degrades or succeeds, never raises InvalidURL.
+        try:
+            count = _discover_slot_count(base_url, "my fake model")
+            check("_discover_slot_count survives a spaced model name", count == 2, repr(count))
+        except Exception as exc:
+            check("_discover_slot_count survives a spaced model name", False, f"{type(exc).__name__}: {exc}")
+
+        # End-to-end: the Per-image pipeline completes with a spaced model name.
+        try:
+            new_prompts, _ = run_per_image(_make_ctx(base_url, skip_negatives=True), ["alpha"], ["neg1"])
+            check("per-image enhancement completes with spaced model name",
+                  new_prompts == ["enhanced alpha"], repr(new_prompts))
+        except Exception as exc:
+            check("per-image enhancement completes with spaced model name",
+                  False, f"{type(exc).__name__}: {exc}")
+
+        check("/slots requests are percent-encoded (no raw spaces)",
+              bool(server.slots_paths) and all(" " not in p and "my%20fake%20model" in p for p in server.slots_paths),
+              repr(server.slots_paths))
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_once_positive_refusal_keeps_original():
+    print("\n[run_once] positive refusal: rejected, original kept, server killed")
+    base_url, server = _start_fake_server({
+        WARMUP: ("ok", 200),
+        "a cat": ("I'm sorry, but I can't help with that request.", 200),
+    })
+    calls = {"kill": 0}
+    log_lines: list[str] = []
+    ctx = _make_ctx(base_url, log=log_lines.append, kill=lambda sp: calls.__setitem__("kill", calls["kill"] + 1))
+    try:
+        new_prompts, new_negatives = run_once(ctx, ["a cat"], ["worst quality"])
+        check("nothing enhanced on refusal", (new_prompts, new_negatives) == (None, None), repr((new_prompts, new_negatives)))
+        check("server killed on rejection path", calls == {"kill": 1}, repr(calls))
+        check("rejection logged", any("positive rejected" in l and "refusal" in l for l in log_lines), repr(log_lines))
+        check("no negative call after rejected positive", not any("NEGATIVE:" in m for m in server.seen), repr(server.seen))
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_per_image_positive_echo_keeps_original():
+    print("\n[run_per_image] positive echoed back: rejected, original kept")
+    base_url, server = _start_fake_server({
+        WARMUP: ("ok", 200),
+        "alpha": ("alpha", 200),  # the model echoes the original verbatim
+    })
+    log_lines: list[str] = []
+    info_lines: list[str] = []
+    ctx = _make_ctx(base_url, skip_negatives=True, log=log_lines.append, info=info_lines.append)
+    try:
+        new_prompts, _ = run_per_image(ctx, ["alpha"], ["neg1"])
+        check("original kept", new_prompts == ["alpha"], repr(new_prompts))
+        check("rejection logged", any("positive rejected" in l and "echo" in l for l in log_lines), repr(log_lines))
+        check("no success announcement", not any("enhanced:" in l for l in info_lines), repr(info_lines))
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_per_image_explicit_enhancement_passes_gate():
+    print("\n[run_per_image] NSFW-safety: explicit enhancement with added detail passes the gate")
+    base_url, server = _start_fake_server({
+        WARMUP: ("ok", 200),
+        "1girl, bedroom": (
+            "1girl, solo, uncensored, nude, standing in a sunlit bedroom, soft morning light "
+            "through the curtains, looking at the viewer with a calm expression, detailed skin shading", 200),
+    })
+    ctx = _make_ctx(base_url, skip_negatives=True)
+    try:
+        new_prompts, _ = run_per_image(ctx, ["1girl, bedroom"], ["neg1"])
+        check("explicit enhancement applied end-to-end",
+              new_prompts is not None and new_prompts[0].startswith("1girl, solo, uncensored"),
+              repr(new_prompts))
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def main():
     print("flow tests (fake local llama-server)")
     test_once_happy()
@@ -302,6 +397,10 @@ def main():
     test_per_image_mixed()
     test_per_image_negative_echo_rejected()
     test_per_image_all_empty_and_no_spawn()
+    test_per_image_model_name_with_space()
+    test_once_positive_refusal_keeps_original()
+    test_per_image_positive_echo_keeps_original()
+    test_per_image_explicit_enhancement_passes_gate()
     print(f"\n=== Results: {passed} passed, {failed} failed ===")
     sys.exit(1 if failed else 0)
 

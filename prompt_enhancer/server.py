@@ -21,6 +21,7 @@ import time
 from pathlib import Path
 from threading import Lock, Thread
 from urllib import error, request
+from urllib.parse import quote
 
 logger = logging.getLogger(__name__)
 
@@ -390,9 +391,12 @@ def _discover_slot_count(base_url: str, model_name: str) -> int:
     Returns the number of slots (parallelism). Falls back to 1 if the
     endpoint is unavailable or returns an error.
     """
+    # Percent-encode: model names may contain spaces (GGUF file stems); a
+    # raw space makes the request line invalid and urlopen raises
+    # InvalidURL, which would escape the fallback below.
     try:
         with request.urlopen(
-            f"{base_url}/slots?model={model_name}",
+            f"{base_url}/slots?model={quote(model_name)}",
             timeout=_HTTP_TIMEOUT,
         ) as resp:
             slots = json.loads(resp.read().decode("utf-8"))
@@ -400,7 +404,7 @@ def _discover_slot_count(base_url: str, model_name: str) -> int:
                 count = len(slots)
                 logger.info("Discovered %d slot(s) from /slots", count)
                 return max(count, 1)
-    except (error.URLError, error.HTTPError, json.JSONDecodeError, OSError):
+    except (error.URLError, error.HTTPError, json.JSONDecodeError, OSError, ValueError):
         pass
     logger.info("/slots unavailable, defaulting to 1 slot")
     return 1
