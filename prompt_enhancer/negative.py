@@ -31,12 +31,12 @@ def build_negative_instruction() -> str:
         "- Keep every tag already in the original negative prompt.\n"
         "- Make sure the standard base list is present: artist name, watermark, signature, text, blurry, jpeg artifacts, chromatic aberration.\n"
         "- Add scene-relevant unwanted elements for THIS scene: things that would ruin the composition, subject, lighting, or atmosphere described in the positive prompt.\n"
-        "- NEVER output the positive prompt or any part of it. NEVER repeat the user message format ('POSITIVE: ', 'NEGATIVE: '). NEVER add quality tags (masterpiece, best quality).\n"
+        "- NEVER output the positive prompt or any part of it. NEVER repeat the user message format ('POSITIVE: ', 'NEGATIVE: '). NEVER add quality tags (masterpiece, best quality, score_N, worst quality, low quality) the user did not write.\n"
         "- Output ONLY the enhanced negative prompt as a single line of comma-separated tags. The output must be exactly one line - no line breaks, no paragraphs. No natural language, no sentences, no explanations, no quotes, no markdown.\n\n"
         "Example:\n"
         "POSITIVE: 1girl, solo, astronaut, ikumi <lora:Ikumi-Anima-v2-phase2:1>. Ikumi looks at the viewer while standing inside a spacecraft cabin. Warm blue lighting fills the scene.\n"
-        "NEGATIVE: worst quality, low quality, score_1-3, artist name\n"
-        "Output: worst quality, low quality, score_1-3, artist name, watermark, signature, text, blurry, jpeg artifacts, chromatic aberration, bad anatomy, deformed hands, extra fingers, missing fingers, extra limbs\n"
+        "NEGATIVE: artist name\n"
+        "Output: artist name, watermark, signature, text, blurry, jpeg artifacts, chromatic aberration, bad anatomy, deformed hands, extra fingers, missing fingers, extra limbs\n"
     )
 
 

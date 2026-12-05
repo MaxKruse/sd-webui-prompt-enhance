@@ -57,6 +57,14 @@ check("Output:" in instruction, "instruction includes a concrete example")
 check("comma-separated" in instruction.lower(), "instruction requires a comma-separated line")
 check("no line breaks" in instruction.lower(), "instruction forbids line breaks in the output")
 
+# The worked example must teach the same base list the preset uses - no
+# fabricated quality tags. The negative base list deliberately drops them
+# (commit 14bb791, validated against the Anima training corpus); an example
+# showing quality-tag negatives would out-teach the rule above.
+example_output = next((line for line in instruction.splitlines() if line.startswith("Output:")), "")
+check("watermark" in example_output and "chromatic aberration" in example_output, "example output carries the base list")
+check("worst quality" not in example_output and "score_" not in example_output, "example output teaches no fabricated quality tags")
+
 # --- build_negative_user_prompt -------------------------------------------------
 
 msg = build_negative_user_prompt("some positive", "some negative")
