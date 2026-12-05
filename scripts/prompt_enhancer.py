@@ -356,7 +356,7 @@ class LlamaServerEnhance(scripts.Script):
         self, p: StableDiffusionProcessing, preset_content: str, enhance_negative: bool
     ) -> tuple[str, str | None]:
         """Build the (positive, negative) system prompts for this generation:
-        preset + resolution context + DP wildcard note."""
+        preset + resolution context (+ the negative-enhancement instruction when enabled)."""
         # Determine effective output dimensions (final after hires fix)
         hires_enabled = getattr(p, "enable_hr", False)
         final_w, final_h = get_effective_dimensions(p)
