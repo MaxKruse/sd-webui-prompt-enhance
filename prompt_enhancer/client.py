@@ -81,6 +81,27 @@ def _completion_payload(model_name: str, system_prompt: str, user_prompt: str) -
     }
 
 
+def _parse_completion_response(result: dict) -> ChatResult:
+    """Extract content + token/timing stats from one parsed
+    /v1/chat/completions response body. Shared by the sync (urllib) and
+    async (aiohttp) request paths, so a response-shape change only ever
+    needs one edit.
+
+    Token counts come from usage; timings (prompt_ms/predicted_ms) from
+    llama-server's timings block.
+    """
+    content = result["choices"][0]["message"]["content"]
+    usage = result.get("usage", {})
+    completion_tokens = usage.get("completion_tokens", usage.get("predicted_n", 0))
+    timings = result.get("timings", {})
+    return ChatResult(
+        content=content.strip() if content else None,
+        completion_tokens=completion_tokens,
+        prompt_ms=timings.get("prompt_ms", 0),
+        predicted_ms=timings.get("predicted_ms", 0),
+    )
+
+
 def _is_transient_error(exc: BaseException) -> bool:
     """Return True for errors that a retry is likely to resolve.
 
@@ -169,19 +190,7 @@ def _send_chat_request(
     try:
         with request.urlopen(req, timeout=request_timeout) as resp:
             result = json.loads(resp.read().decode("utf-8"))
-            content = result["choices"][0]["message"]["content"]
-
-            # Token counts come from usage; timings (prompt_ms/predicted_ms)
-            # from llama-server's timings block.
-            usage = result.get("usage", {})
-            completion_tokens = usage.get("completion_tokens", usage.get("predicted_n", 0))
-            timings = result.get("timings", {})
-            return ChatResult(
-                content=content.strip() if content else None,
-                completion_tokens=completion_tokens,
-                prompt_ms=timings.get("prompt_ms", 0),
-                predicted_ms=timings.get("predicted_ms", 0),
-            ), None
+            return _parse_completion_response(result), None
     except Exception as exc:
         return None, exc
 
