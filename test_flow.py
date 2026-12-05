@@ -115,6 +115,7 @@ def _make_ctx(
     spawn=None,
     log=None,
     kill=None,
+    info=None,
 ) -> FlowContext:
     return FlowContext(
         system_prompt="SYS",
@@ -130,7 +131,7 @@ def _make_ctx(
         kill=kill or (lambda sp: None),
         log=log or (lambda msg: None),
         out=lambda msg: None,
-        info=lambda msg: None,
+        info=info or (lambda msg: None),
     )
 
 
@@ -328,6 +329,64 @@ def test_per_image_model_name_with_space():
         server.server_close()
 
 
+def test_once_positive_refusal_keeps_original():
+    print("\n[run_once] positive refusal: rejected, original kept, server killed")
+    base_url, server = _start_fake_server({
+        WARMUP: ("ok", 200),
+        "a cat": ("I'm sorry, but I can't help with that request.", 200),
+    })
+    calls = {"kill": 0}
+    log_lines: list[str] = []
+    ctx = _make_ctx(base_url, log=log_lines.append, kill=lambda sp: calls.__setitem__("kill", calls["kill"] + 1))
+    try:
+        new_prompts, new_negatives = run_once(ctx, ["a cat"], ["worst quality"])
+        check("nothing enhanced on refusal", (new_prompts, new_negatives) == (None, None), repr((new_prompts, new_negatives)))
+        check("server killed on rejection path", calls == {"kill": 1}, repr(calls))
+        check("rejection logged", any("positive rejected" in l and "refusal" in l for l in log_lines), repr(log_lines))
+        check("no negative call after rejected positive", not any("NEGATIVE:" in m for m in server.seen), repr(server.seen))
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_per_image_positive_echo_keeps_original():
+    print("\n[run_per_image] positive echoed back: rejected, original kept")
+    base_url, server = _start_fake_server({
+        WARMUP: ("ok", 200),
+        "alpha": ("alpha", 200),  # the model echoes the original verbatim
+    })
+    log_lines: list[str] = []
+    info_lines: list[str] = []
+    ctx = _make_ctx(base_url, skip_negatives=True, log=log_lines.append, info=info_lines.append)
+    try:
+        new_prompts, _ = run_per_image(ctx, ["alpha"], ["neg1"])
+        check("original kept", new_prompts == ["alpha"], repr(new_prompts))
+        check("rejection logged", any("positive rejected" in l and "echo" in l for l in log_lines), repr(log_lines))
+        check("no success announcement", not any("enhanced:" in l for l in info_lines), repr(info_lines))
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_per_image_explicit_enhancement_passes_gate():
+    print("\n[run_per_image] NSFW-safety: explicit enhancement with added detail passes the gate")
+    base_url, server = _start_fake_server({
+        WARMUP: ("ok", 200),
+        "1girl, bedroom": (
+            "1girl, solo, uncensored, nude, standing in a sunlit bedroom, soft morning light "
+            "through the curtains, looking at the viewer with a calm expression, detailed skin shading", 200),
+    })
+    ctx = _make_ctx(base_url, skip_negatives=True)
+    try:
+        new_prompts, _ = run_per_image(ctx, ["1girl, bedroom"], ["neg1"])
+        check("explicit enhancement applied end-to-end",
+              new_prompts is not None and new_prompts[0].startswith("1girl, solo, uncensored"),
+              repr(new_prompts))
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def main():
     print("flow tests (fake local llama-server)")
     test_once_happy()
@@ -339,6 +398,9 @@ def main():
     test_per_image_negative_echo_rejected()
     test_per_image_all_empty_and_no_spawn()
     test_per_image_model_name_with_space()
+    test_once_positive_refusal_keeps_original()
+    test_per_image_positive_echo_keeps_original()
+    test_per_image_explicit_enhancement_passes_gate()
     print(f"\n=== Results: {passed} passed, {failed} failed ===")
     sys.exit(1 if failed else 0)
 

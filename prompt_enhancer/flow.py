@@ -24,6 +24,7 @@ from prompt_enhancer.negative import (
     build_negative_user_prompt,
     validate_negative_output,
 )
+from prompt_enhancer.positive import validate_positive_output
 from prompt_enhancer.server import (
     _discover_model_name,
     _discover_slot_count,
@@ -115,8 +116,16 @@ def run_once(ctx: FlowContext, prompts: list[str], negatives: list[str]) -> tupl
             ctx.out("  Using original prompt (enhancement failed)")
             return None, None
 
+        # Gate: model refusals and near-echoes are not enhancements
+        cleaned_positive, reject_reason = validate_positive_output(original, pos_result.content)
+        if cleaned_positive is None:
+            ctx.log(f"  → Once mode: positive rejected ({reject_reason}), keeping original")
+            ctx.info("Using original prompt (enhancement rejected)")
+            ctx.out(f"  Positive enhancement rejected ({reject_reason}) - keeping original")
+            return None, None
+
         # Escape accidental DP syntax in the enhanced prompt
-        enhanced_positive = ctx.escape(original, pos_result.content)
+        enhanced_positive = ctx.escape(original, cleaned_positive)
         ctx.log(
             f"  → Once mode: positive enhanced ({len(enhanced_positive)} chars, "
             f"{pos_result.completion_tokens} tokens, {pos_result.generation_tps:.1f} tok/s, "
@@ -306,11 +315,18 @@ def _merge_positive_result(
     enhanced_prompts: list[str],
     successful_indices: list[int],
 ) -> None:
-    """Apply one positive result: escape + write on success, keep original
-    and announce on failure."""
+    """Apply one positive result: validate + escape + write on success, keep
+    original and announce on rejection or failure."""
     if result and result.content:
+        cleaned, reject_reason = validate_positive_output(original, result.content)
+        if cleaned is None:
+            ctx.log(f"  → prompt {idx}: positive rejected ({reject_reason}), keeping original")
+            ctx.info(f"Prompt {idx + 1}: using original (enhancement rejected: {reject_reason})")
+            ctx.out(f"  Prompt {idx + 1}: using original (enhancement rejected: {reject_reason})")
+            enhanced_prompts[idx] = original
+            return
         # Escape accidental DP syntax in the enhanced prompt
-        escaped_content = ctx.escape(original, result.content)
+        escaped_content = ctx.escape(original, cleaned)
         ctx.log(
             f"  → prompt {idx}: positive enhanced ({len(result.content)} chars, "
             f"{result.completion_tokens} tokens, {result.generation_tps:.1f} tok/s, "
