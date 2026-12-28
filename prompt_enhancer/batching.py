@@ -15,8 +15,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 
 import aiohttp
+
+from prompt_enhancer.stats import aggregate_batch
 
 from prompt_enhancer.client import (
     _MAX_CHAT_RETRIES,
@@ -47,6 +50,7 @@ async def _send_chat_request_async(
     open) and returned as (None, message, exception).
     """
     body = ""
+    started = time.monotonic()
     try:
         async with session.post(
             f"{base_url}/v1/chat/completions",
@@ -67,7 +71,7 @@ async def _send_chat_request_async(
                     body = "<unreadable>"
                 raise
             result = await resp.json(content_type=None)
-            return _parse_completion_response(result), None, None
+            return _parse_completion_response(result, wall_ms=(time.monotonic() - started) * 1000), None, None
     except aiohttp.ClientResponseError as exc:
         return None, _clean_http_error(exc.status, body), exc
     except Exception as exc:
@@ -75,12 +79,14 @@ async def _send_chat_request_async(
 
 
 def _print_final_status(index: int, result: ChatResult, last_error: str | None) -> None:
-    """Print the one-line status for a finished request."""
+    """Print the one-line metrics status for a finished request (no content)."""
     with _print_lock:
         if result.content:
             print(
-                f"  Prompt {index + 1} response received ({len(result.content)} chars, "
-                f"{result.completion_tokens} tokens, {result.generation_tps:.1f} tok/s)"
+                f"  Prompt {index + 1}: {len(result.content)} chars, {result.completion_tokens} tokens, "
+                f"{result.generation_tps:.1f} tok/s "
+                f"(prompt {result.prompt_ms:.0f}ms, decode {result.predicted_ms:.0f}ms, "
+                f"wall {result.wall_ms:.0f}ms, {result.attempts} attempt(s))"
             )
         else:
             reason = last_error or "unknown"
@@ -111,6 +117,7 @@ async def _chat_completion_async(
             session, base_url, payload, request_timeout
         )
         if chat_result is not None:
+            chat_result.attempts = attempt
             result = chat_result
             break
 
@@ -182,7 +189,8 @@ async def _run_bucket(
         bucket_num + 1, bucket_count, len(bucket),
         " (with previous-bucket reference)" if has_reference else "",
     )
-    return list(await asyncio.gather(
+    started = time.monotonic()
+    results = await asyncio.gather(
         *[
             _chat_completion_async(
                 session, base_url, model_name, bucket_system, prompt, idx,
@@ -190,7 +198,12 @@ async def _run_bucket(
             )
             for idx, prompt in bucket
         ]
-    ))
+    )
+    elapsed_ms = (time.monotonic() - started) * 1000
+    tokens = sum(r.completion_tokens for _, r in results if r.content)
+    print(f"  Bucket {bucket_num + 1}/{bucket_count}: {len(results)} prompt(s) in {elapsed_ms / 1000:.1f}s "
+          f"({tokens} tokens, {tokens / (elapsed_ms / 1000):.1f} tok/s wall)")
+    return list(results)
 
 
 def _batch_chat_completions(
@@ -203,6 +216,8 @@ def _batch_chat_completions(
     request_timeout: float = DEFAULT_REQUEST_TIMEOUT,
     vary_across_buckets: bool = False,
     engine: str = "llama",
+    label: str = "Batch",
+    stats_out: dict | None = None,
 ) -> list[tuple[int, ChatResult]]:
     """Send multiple chat completion requests concurrently using aiohttp.
 
@@ -215,7 +230,9 @@ def _batch_chat_completions(
     async def _run() -> list[tuple[int, ChatResult]]:
         connector = aiohttp.TCPConnector(limit=bucket_size, force_close=False)
         all_results: list[tuple[int, ChatResult]] = []
+        slot_entries: list[tuple[int, ChatResult]] = []
         previous_texts: list[str] = []
+        batch_started = time.monotonic()
 
         async with aiohttp.ClientSession(connector=connector) as session:
             for bucket_num, bucket in enumerate(buckets):
@@ -230,6 +247,8 @@ def _batch_chat_completions(
                     request_timeout, bucket_num, len(buckets), has_reference, engine,
                 )
                 all_results.extend(results)
+                # Slot = position within the bucket (dispatch order).
+                slot_entries.extend((pos, r) for pos, (_, r) in enumerate(results))
                 # What the next bucket should reference: the enhanced text
                 # actually used, or the original prompt where enhancement failed.
                 previous_texts = [
@@ -237,6 +256,11 @@ def _batch_chat_completions(
                     for (_, original), (_, chat_result) in zip(bucket, results)
                 ]
 
+        elapsed_ms = (time.monotonic() - batch_started) * 1000
+        stats = aggregate_batch(label, slot_entries, elapsed_ms)
+        print(stats.format())
+        if stats_out is not None:
+            stats_out["stats"] = stats
         return all_results
 
     return asyncio.run(_run())

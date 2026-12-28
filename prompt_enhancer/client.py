@@ -43,8 +43,12 @@ _print_lock = Lock()
 
 
 class ChatResult:
-    """Result from a single chat completion, including timing stats."""
-    __slots__ = ("content", "completion_tokens", "prompt_ms", "predicted_ms", "error")
+    """Result from a single chat completion, including timing stats.
+
+    prompt_ms/predicted_ms come from the server's timings block;
+    wall_ms is client-measured request time (queue + inference).
+    """
+    __slots__ = ("content", "completion_tokens", "prompt_ms", "predicted_ms", "wall_ms", "attempts", "error")
 
     def __init__(
         self,
@@ -53,12 +57,16 @@ class ChatResult:
         completion_tokens: int = 0,
         prompt_ms: float = 0.0,
         predicted_ms: float = 0.0,
+        wall_ms: float = 0.0,
+        attempts: int = 1,
         error: str | None = None,
     ):
         self.content = content
         self.completion_tokens = completion_tokens
         self.prompt_ms = prompt_ms
         self.predicted_ms = predicted_ms
+        self.wall_ms = wall_ms
+        self.attempts = attempts
         self.error = error
 
     @property
@@ -91,7 +99,7 @@ def _completion_payload(model_name: str, system_prompt: str, user_prompt: str, e
     return payload
 
 
-def _parse_completion_response(result: dict) -> ChatResult:
+def _parse_completion_response(result: dict, *, wall_ms: float = 0.0) -> ChatResult:
     """Extract content + token/timing stats from one parsed
     /v1/chat/completions response body. Shared by the sync (urllib) and
     async (aiohttp) request paths, so a response-shape change only ever
@@ -109,6 +117,7 @@ def _parse_completion_response(result: dict) -> ChatResult:
         completion_tokens=completion_tokens,
         prompt_ms=timings.get("prompt_ms", 0),
         predicted_ms=timings.get("predicted_ms", 0),
+        wall_ms=wall_ms,
     )
 
 
@@ -197,10 +206,11 @@ def _send_chat_request(
         },
         method="POST",
     )
+    started = time.monotonic()
     try:
         with request.urlopen(req, timeout=request_timeout) as resp:
             result = json.loads(resp.read().decode("utf-8"))
-            return _parse_completion_response(result), None
+            return _parse_completion_response(result, wall_ms=(time.monotonic() - started) * 1000), None
     except Exception as exc:
         return None, exc
 
@@ -226,6 +236,7 @@ def _chat_completion(
     for attempt in range(1, _MAX_CHAT_RETRIES + 1):
         chat_result, exc = _send_chat_request(base_url, payload, request_timeout)
         if chat_result is not None:
+            chat_result.attempts = attempt
             return chat_result
 
         last_error = _describe_error(exc)
@@ -273,18 +284,19 @@ def chat_completion_request(
     # request can get HTTP 400 (especially with --parallel N --no-kv-unified).
     _warmup_chat_endpoint(sp.base_url, model_name, num_slots=1, engine=sp.engine)
 
-    logger.info("llama-server user prompt: %s", user_prompt)
+    logger.info("user prompt: %d chars", len(user_prompt))
     result = _chat_completion(
         sp.base_url, model_name, system_prompt, user_prompt,
         request_timeout=request_timeout, engine=sp.engine,
     )
 
     if result.content:
-        logger.info("%s (%d chars): %s", label, len(result.content), result.content)
+        # Compact metrics only - prompt text stays out of console/logger.
         print(
-            f"  Result ({len(result.content)} chars, {result.completion_tokens} tokens, "
-            f"{result.generation_tps:.1f} tok/s, {result.total_ms:.0f}ms total): "
-            f"{result.content[:200]}{'...' if len(result.content) > 200 else ''}"
+            f"  {label}: {len(result.content)} chars, {result.completion_tokens} tokens, "
+            f"{result.generation_tps:.1f} tok/s "
+            f"(prompt {result.prompt_ms:.0f}ms, decode {result.predicted_ms:.0f}ms, "
+            f"wall {result.wall_ms:.0f}ms, {result.attempts} attempt(s))"
         )
     else:
         logger.warning("Empty or failed response from server")

@@ -129,9 +129,9 @@ def run_once(ctx: FlowContext, prompts: list[str], negatives: list[str]) -> tupl
         ctx.log(
             f"  → Once mode: positive enhanced ({len(enhanced_positive)} chars, "
             f"{pos_result.completion_tokens} tokens, {pos_result.generation_tps:.1f} tok/s, "
-            f"{pos_result.total_ms:.0f}ms total)"
+            f"prompt {pos_result.prompt_ms:.0f}ms, decode {pos_result.predicted_ms:.0f}ms, "
+            f"wall {pos_result.wall_ms:.0f}ms)"
         )
-        ctx.out(f"  Enhanced prompt (full): {enhanced_positive}")
 
         # Step 2: Enhance negative prompt (if enabled and the preset
         # actually uses negative prompts)
@@ -139,8 +139,7 @@ def run_once(ctx: FlowContext, prompts: list[str], negatives: list[str]) -> tupl
         if ctx.enhance_negative and not ctx.skip_negatives:
             enhanced_negative = _enhance_negative_once(ctx, sp, enhanced_positive, original_negative)
 
-        ctx.info(f"Prompt enhanced (Once mode): {original[:60]} → {enhanced_positive[:60]}")
-        ctx.info(f"Negative: {original_negative[:60]} → {enhanced_negative[:60]}")
+        ctx.info("Prompt enhanced (Once mode)")
         return [enhanced_positive] * len(prompts), [enhanced_negative] * len(negatives)
     finally:
         ctx.kill(sp)
@@ -178,9 +177,9 @@ def _enhance_negative_once(
     ctx.log(
         f"  → Once mode: negative enhanced ({len(enhanced_negative)} chars, "
         f"{neg_result.completion_tokens} tokens, {neg_result.generation_tps:.1f} tok/s, "
-        f"{neg_result.total_ms:.0f}ms total)"
+        f"prompt {neg_result.prompt_ms:.0f}ms, decode {neg_result.predicted_ms:.0f}ms, "
+        f"wall {neg_result.wall_ms:.0f}ms)"
     )
-    ctx.out(f"  Enhanced negative (full): {enhanced_negative}")
     return enhanced_negative
 
 
@@ -289,13 +288,18 @@ def _apply_positive_results(
         f"({bucket} concurrent, {num_buckets} bucket(s)) ..."
     )
     ctx.log(f"  → positive batch: {len(prompts_to_enhance)} prompt(s) in {num_buckets} bucket(s) of {bucket}, cross-bucket variance enabled")
+    stats_box: dict = {}
     pos_results = _batch_chat_completions(
         sp.base_url, model_name, ctx.system_prompt, prompts_to_enhance,
         max_concurrent=bucket,
         request_timeout=ctx.request_timeout,
         vary_across_buckets=True,
         engine=sp.engine,
+        label="Positive batch",
+        stats_out=stats_box,
     )
+    if "stats" in stats_box:
+        ctx.log("  → " + stats_box["stats"].format().replace("\n", "\n  → "))
     pos_result_map: dict[int, ChatResult] = {idx: result for idx, result in pos_results}
 
     enhanced_prompts: list[str] = [""] * len(prompts)
@@ -331,10 +335,9 @@ def _merge_positive_result(
         ctx.log(
             f"  → prompt {idx}: positive enhanced ({len(result.content)} chars, "
             f"{result.completion_tokens} tokens, {result.generation_tps:.1f} tok/s, "
-            f"{result.total_ms:.0f}ms total)"
+            f"prompt {result.prompt_ms:.0f}ms, decode {result.predicted_ms:.0f}ms, "
+            f"wall {result.wall_ms:.0f}ms, {result.attempts} attempt(s))"
         )
-        ctx.info(f"Prompt {idx + 1} enhanced: {original[:60]} → {escaped_content[:60]}")
-        ctx.out(f"  Enhanced prompt {idx + 1} (full): {escaped_content}")
         enhanced_prompts[idx] = escaped_content
         successful_indices.append(idx)
         return
@@ -372,12 +375,17 @@ def _apply_negative_results(
         neg_prompts.append((idx, build_negative_user_prompt(enhanced_prompts[idx], original_negative)))
 
     ctx.out(f"  Sending {len(neg_prompts)} negative prompt(s) ({bucket} concurrent) ...")
+    stats_box: dict = {}
     neg_results = _batch_chat_completions(
         sp.base_url, model_name, ctx.negative_system_prompt, neg_prompts,
         max_concurrent=bucket,
         request_timeout=ctx.request_timeout,
         engine=sp.engine,
+        label="Negative batch",
+        stats_out=stats_box,
     )
+    if "stats" in stats_box:
+        ctx.log("  → " + stats_box["stats"].format().replace("\n", "\n  → "))
     neg_result_map: dict[int, ChatResult] = {idx: result for idx, result in neg_results}
     for idx in successful_indices:
         original_negative = negatives[idx] if idx < len(negatives) else ""
@@ -398,10 +406,9 @@ def _apply_negative_results(
         ctx.log(
             f"  → prompt {idx}: negative enhanced ({len(cleaned_negative)} chars, "
             f"{result.completion_tokens} tokens, {result.generation_tps:.1f} tok/s, "
-            f"{result.total_ms:.0f}ms total)"
+            f"prompt {result.prompt_ms:.0f}ms, decode {result.predicted_ms:.0f}ms, "
+            f"wall {result.wall_ms:.0f}ms, {result.attempts} attempt(s))"
         )
-        ctx.info(f"Negative {idx + 1} enhanced: {original_negative[:60]} → {escaped_negative[:60]}")
-        ctx.out(f"  Enhanced negative {idx + 1} (full): {escaped_negative}")
         enhanced_negatives[idx] = escaped_negative
 
     return enhanced_negatives

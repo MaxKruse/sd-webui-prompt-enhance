@@ -267,8 +267,8 @@ class PromptEnhance(scripts.Script):
         """Called once before any sampling. Enhance prompts here."""
         _DEBUG_LOG.write("=" * 72)
         _DEBUG_LOG.write(f"process() entered — enable={enable!r}, mode={enhance_mode!r}, bucket_size={bucket_size!r}, enhance_negative={enhance_negative!r}")
-        _DEBUG_LOG.write(f"  p.all_prompts (input)  = {p.all_prompts!r}")
-        _DEBUG_LOG.write(f"  p.all_negative_prompts (input) = {p.all_negative_prompts!r}")
+        _DEBUG_LOG.write(f"  prompts: {len(p.all_prompts)} positive ({sum(len(x) for x in p.all_prompts)} chars), "
+                         f"{len(p.all_negative_prompts)} negative ({sum(len(x) for x in p.all_negative_prompts)} chars)")
         _DEBUG_LOG.write(f"  p.n_iter = {p.n_iter}, p.batch_size = {p.batch_size}")
 
         if not enable:
@@ -412,9 +412,9 @@ class PromptEnhance(scripts.Script):
         )
 
     def _log_output_state(self, p) -> None:
-        """Log the prompt lists that reach the generation pipeline."""
-        _DEBUG_LOG.write(f"  p.all_prompts (output) = {p.all_prompts!r}")
-        _DEBUG_LOG.write(f"  p.all_negative_prompts (output) = {p.all_negative_prompts!r}")
+        """Log prompt counts/chars only - full text stays out of the debug log."""
+        _DEBUG_LOG.write(f"  prompts (output): {len(p.all_prompts)} positive ({sum(len(x) for x in p.all_prompts)} chars), "
+                         f"{len(p.all_negative_prompts)} negative ({sum(len(x) for x in p.all_negative_prompts)} chars)")
 
     def postprocess(self, p, processed, enable, *args):
         """Called after all processing ends. Unload SD models to free VRAM."""
