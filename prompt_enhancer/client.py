@@ -22,10 +22,12 @@ from urllib import error, request
 import aiohttp
 
 from prompt_enhancer.server import (
+    ENGINE_BASALT,
     _discover_model_name,
     _kill_server,
     _ServerProcess,
     _warmup_chat_endpoint,
+    normalize_engine,
     spawn_healthy_server,
 )
 
@@ -70,15 +72,23 @@ class ChatResult:
         return self.prompt_ms + self.predicted_ms
 
 
-def _completion_payload(model_name: str, system_prompt: str, user_prompt: str) -> dict:
-    """Build the /v1/chat/completions request body (shared by sync and async)."""
-    return {
+def _completion_payload(model_name: str, system_prompt: str, user_prompt: str, engine: str = "llama") -> dict:
+    """Build the /v1/chat/completions request body (shared by sync and async).
+
+    Basalt reasoning models spend the whole budget thinking unless told
+    otherwise (its default effort is high); enhancement wants direct
+    output, so pin reasoning_effort to none for Basalt only.
+    """
+    payload = {
         "model": model_name,
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
     }
+    if normalize_engine(engine) == ENGINE_BASALT:
+        payload["reasoning_effort"] = "none"
+    return payload
 
 
 def _parse_completion_response(result: dict) -> ChatResult:
@@ -202,6 +212,7 @@ def _chat_completion(
     user_prompt: str,
     *,
     request_timeout: float = DEFAULT_REQUEST_TIMEOUT,
+    engine: str = "llama",
 ) -> ChatResult:
     """Send a single chat completion request with the shared retry policy.
 
@@ -209,7 +220,7 @@ def _chat_completion(
     (connection failures, timeouts, 408/429/5xx). Deterministic 4xx errors
     fail immediately without retrying.
     """
-    payload = _completion_payload(model_name, system_prompt, user_prompt)
+    payload = _completion_payload(model_name, system_prompt, user_prompt, engine=engine)
 
     last_error: str | None = None
     for attempt in range(1, _MAX_CHAT_RETRIES + 1):
@@ -254,18 +265,18 @@ def chat_completion_request(
     several prompts can share a single model load.
     """
     # Discover the loaded model name
-    model_name = _discover_model_name(sp.base_url)
+    model_name = _discover_model_name(sp.base_url, engine=sp.engine)
     logger.info("Discovered model: %s", model_name)
 
     # Warm up the chat endpoint - /health returns 200 before the chat handler
     # and parallel KV slots are fully initialized. Without this, the first real
     # request can get HTTP 400 (especially with --parallel N --no-kv-unified).
-    _warmup_chat_endpoint(sp.base_url, model_name, num_slots=1)
+    _warmup_chat_endpoint(sp.base_url, model_name, num_slots=1, engine=sp.engine)
 
     logger.info("llama-server user prompt: %s", user_prompt)
     result = _chat_completion(
         sp.base_url, model_name, system_prompt, user_prompt,
-        request_timeout=request_timeout,
+        request_timeout=request_timeout, engine=sp.engine,
     )
 
     if result.content:
@@ -293,6 +304,7 @@ def enhance_prompt(
     *,
     request_timeout: float = DEFAULT_REQUEST_TIMEOUT,
     startup_timeout: float | None = None,
+    engine: str = "llama",
 ) -> ChatResult:
     """Enhance a prompt by spawning a temporary llama-server instance.
 
@@ -308,7 +320,7 @@ def enhance_prompt(
 
     logger.info("llama-server user prompt: %s", user_prompt)
     sp = spawn_healthy_server(
-        server_path, model_path, extra_flags, startup_timeout=startup_timeout,
+        server_path, model_path, extra_flags, startup_timeout=startup_timeout, engine=engine,
     )
     if sp is None:
         return ChatResult()

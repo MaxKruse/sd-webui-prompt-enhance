@@ -96,11 +96,12 @@ async def _chat_completion_async(
     index: int,
     *,
     request_timeout: float = DEFAULT_REQUEST_TIMEOUT,
+    engine: str = "llama",
 ) -> tuple[int, ChatResult]:
     """Send one chat completion via aiohttp with the shared retry policy.
     Returns (index, ChatResult); every status line carries the index
     because bucket requests fail concurrently."""
-    payload = _completion_payload(model_name, system_prompt, user_prompt)
+    payload = _completion_payload(model_name, system_prompt, user_prompt, engine=engine)
 
     result = ChatResult()
     last_error: str | None = None
@@ -173,6 +174,7 @@ async def _run_bucket(
     bucket_num: int,
     bucket_count: int,
     has_reference: bool,
+    engine: str = "llama",
 ) -> list[tuple[int, ChatResult]]:
     """Run one strict bucket: all its requests finish before the next starts."""
     logger.info(
@@ -184,7 +186,7 @@ async def _run_bucket(
         *[
             _chat_completion_async(
                 session, base_url, model_name, bucket_system, prompt, idx,
-                request_timeout=request_timeout,
+                request_timeout=request_timeout, engine=engine,
             )
             for idx, prompt in bucket
         ]
@@ -200,6 +202,7 @@ def _batch_chat_completions(
     max_concurrent: int | None = None,
     request_timeout: float = DEFAULT_REQUEST_TIMEOUT,
     vary_across_buckets: bool = False,
+    engine: str = "llama",
 ) -> list[tuple[int, ChatResult]]:
     """Send multiple chat completion requests concurrently using aiohttp.
 
@@ -224,7 +227,7 @@ def _batch_chat_completions(
                 )
                 results = await _run_bucket(
                     session, base_url, model_name, bucket_system, bucket,
-                    request_timeout, bucket_num, len(buckets), has_reference,
+                    request_timeout, bucket_num, len(buckets), has_reference, engine,
                 )
                 all_results.extend(results)
                 # What the next bucket should reference: the enhanced text

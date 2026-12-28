@@ -243,10 +243,10 @@ def _prepare_session(ctx: FlowContext, sp: _ServerProcess, num_prompts: int) -> 
     """Discover model/slots, resolve the bucket size, warm up the chat
     endpoint. Returns (model_name, bucket_size)."""
     base_url = sp.base_url
-    model_name = _discover_model_name(base_url)
+    model_name = _discover_model_name(base_url, engine=sp.engine)
     ctx.log(f"  Discovered model: {model_name}")
 
-    slot_count = _discover_slot_count(base_url, model_name)
+    slot_count = _discover_slot_count(base_url, model_name, engine=sp.engine)
     ctx.log(f"  Discovered {slot_count} slot(s)")
 
     # The dropdown's Auto choice maps to the slot count
@@ -262,7 +262,7 @@ def _prepare_session(ctx: FlowContext, sp: _ServerProcess, num_prompts: int) -> 
 
     # Warm up the chat endpoint — /health returns 200 before parallel slots
     # are initialized, causing HTTP 400 on the first real request.
-    _warmup_chat_endpoint(base_url, model_name, num_slots=slot_count)
+    _warmup_chat_endpoint(base_url, model_name, num_slots=slot_count, engine=sp.engine)
     return model_name, bucket
 
 
@@ -294,6 +294,7 @@ def _apply_positive_results(
         max_concurrent=bucket,
         request_timeout=ctx.request_timeout,
         vary_across_buckets=True,
+        engine=sp.engine,
     )
     pos_result_map: dict[int, ChatResult] = {idx: result for idx, result in pos_results}
 
@@ -375,6 +376,7 @@ def _apply_negative_results(
         sp.base_url, model_name, ctx.negative_system_prompt, neg_prompts,
         max_concurrent=bucket,
         request_timeout=ctx.request_timeout,
+        engine=sp.engine,
     )
     neg_result_map: dict[int, ChatResult] = {idx: result for idx, result in neg_results}
     for idx in successful_indices:

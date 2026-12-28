@@ -174,6 +174,7 @@ class _FakeSp:
 
     def __init__(self, base_url: str):
         self.base_url = base_url
+        self.engine = "llama"
         self.pid = 99999
         self.proc = SimpleNamespace(
             pid=99999, terminate=lambda: None, wait=lambda timeout=None: None

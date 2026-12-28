@@ -34,6 +34,21 @@ _SERVER_STARTUP_TIMEOUT = 60
 # Port range to probe for a free port.
 _PORT_RANGE = range(49152, 65536)
 
+# Inference engines the extension can spawn: llama.cpp's llama-server
+# (GGUF models, -m/--parallel style) and Basalt (`.basalt` packs, loaded
+# via `basalt serve --model/--max-running`). Both speak the same
+# OpenAI-compatible /v1/chat/completions API; only spawn, health and
+# discovery differ.
+ENGINE_LLAMA = "llama"
+ENGINE_BASALT = "basalt"
+ENGINES = (ENGINE_LLAMA, ENGINE_BASALT)
+
+
+def normalize_engine(value) -> str:
+    """Normalize a settings/CLI engine value; unknown values mean llama.cpp."""
+    return ENGINE_BASALT if str(value or "").strip().lower() == ENGINE_BASALT else ENGINE_LLAMA
+
+
 # The tiny user message used to warm up the chat endpoint. A constant so the
 # offline tests (test_flow.py) register it with their fake server instead of
 # hardcoding a second copy that would break silently on a change.
@@ -61,6 +76,14 @@ def _find_free_port() -> int:
         return s.getsockname()[1]
 
 
+def _user_set_flag(flags_list: list[str], *names: str) -> bool:
+    """Check if the user already specified any of these flags (separate or = form)."""
+    for token in flags_list:
+        if token in names or any(token.startswith(name + "=") for name in names):
+            return True
+    return False
+
+
 def _user_set_ctx(flags_list: list[str]) -> bool:
     """Check if the user already specified a context size in their flags."""
     for token in flags_list:
@@ -76,11 +99,28 @@ def _build_command(
     model_path: str,
     port: int,
     extra_flags: str,
+    engine: str = ENGINE_LLAMA,
 ) -> list[str]:
-    """Build the full llama-server command list."""
+    """Build the full server command list for the given engine."""
     import shlex
 
     user_flags = shlex.split(extra_flags) if extra_flags else []
+
+    if normalize_engine(engine) == ENGINE_BASALT:
+        # `basalt serve --model <pack.basalt> --alias <name> --port P
+        # --max-running N` (Basalt docs). --config supplies its own model
+        # list, so don't add --model/--alias when the user passed one.
+        cmd = [server_path, "serve", "--port", str(port), "--host", "127.0.0.1"]
+        if not _user_set_flag(user_flags, "--config"):
+            cmd.extend(["--model", model_path])
+            if not _user_set_flag(user_flags, "--alias"):
+                cmd.extend(["--alias", Path(model_path).stem])
+        # Default to 2 parallel requests (Basalt's own default is 1, which
+        # would serialize every bucket); user --max-running wins.
+        if not _user_set_flag(user_flags, "--max-running"):
+            cmd.extend(["--max-running", "2"])
+        cmd.extend(user_flags)
+        return cmd
 
     cmd = [
         server_path,
@@ -105,6 +145,8 @@ def _wait_for_server(
     timeout: float = _SERVER_STARTUP_TIMEOUT,
     proc: subprocess.Popen | None = None,
     heartbeat_interval: float = 10.0,
+    *,
+    require_loaded: bool = False,
 ) -> bool:
     """Poll /health until the server responds, the timeout is reached, or the
     process exits early (a crashed server can never become healthy).
@@ -126,7 +168,15 @@ def _wait_for_server(
         try:
             with request.urlopen(url, timeout=_HTTP_TIMEOUT) as resp:
                 if resp.status == 200:
-                    return True
+                    if not require_loaded:
+                        return True
+                    # Basalt answers /health 200 while still loading; only
+                    # `loaded: true` means chat completions will work.
+                    try:
+                        if json.loads(resp.read().decode("utf-8")).get("loaded") is True:
+                            return True
+                    except (json.JSONDecodeError, ValueError):
+                        pass
         except (error.URLError, ConnectionError, OSError):
             pass
         if time.monotonic() >= next_heartbeat:
@@ -184,11 +234,12 @@ class _PipeDrainer(Thread):
 
 
 class _ServerProcess:
-    """A spawned llama-server with drained output pipes and lifecycle helpers."""
+    """A spawned inference server with drained output pipes and lifecycle helpers."""
 
-    def __init__(self, proc: subprocess.Popen, port: int, on_stderr=None):
+    def __init__(self, proc: subprocess.Popen, port: int, on_stderr=None, engine: str = ENGINE_LLAMA):
         self.proc = proc
         self.port = port
+        self.engine = normalize_engine(engine)
         self.base_url = f"http://127.0.0.1:{port}"
         self._stdout_drainer = _PipeDrainer("llama-server-stdout", proc.stdout)
         self._stderr_drainer = _PipeDrainer("llama-server-stderr", proc.stderr, on_chunk=on_stderr)
@@ -216,14 +267,15 @@ def spawn_server(
     port: int,
     extra_flags: str,
     on_stderr=None,
+    engine: str = ENGINE_LLAMA,
 ) -> _ServerProcess:
     """Start a llama-server subprocess with continuously drained output pipes.
 
     Raises FileNotFoundError if the binary is not found, or an OSError
     subclass if the process cannot be created.
     """
-    cmd = _build_command(server_path, model_path, port, extra_flags)
-    logger.info("llama-server command: %s", " ".join(cmd))
+    cmd = _build_command(server_path, model_path, port, extra_flags, engine=engine)
+    logger.info("%s command: %s", normalize_engine(engine), " ".join(cmd))
 
     creationflags = 0
     if sys.platform == "win32":
@@ -238,7 +290,7 @@ def spawn_server(
     logger.info("llama-server started (pid=%s, port=%s)", proc.pid, port)
     print(f"  Started llama-server (pid={proc.pid}, port={port})")
 
-    sp = _ServerProcess(proc, port, on_stderr=on_stderr)
+    sp = _ServerProcess(proc, port, on_stderr=on_stderr, engine=engine)
     sp.start_drainers()
     return sp
 
@@ -260,7 +312,8 @@ def _await_health(
     emit(f"  Waiting for server to start (timeout: {timeout:.0f}s)...")
     start = time.monotonic()
 
-    if not _wait_for_server(sp.base_url, timeout=timeout, proc=sp.proc):
+    if not _wait_for_server(sp.base_url, timeout=timeout, proc=sp.proc,
+                            require_loaded=sp.engine == ENGINE_BASALT):
         elapsed = time.monotonic() - start
         print(f"  FAILED: Server did not become healthy within {timeout:.0f}s ({elapsed:.1f}s elapsed)")
         logger.error("Server did not become healthy within %.0fs", timeout)
@@ -289,6 +342,7 @@ def spawn_healthy_server(
     on_stderr=None,
     on_debug=None,
     label: str = "",
+    engine: str = ENGINE_LLAMA,
 ) -> _ServerProcess | None:
     """Start a llama-server and wait until it is healthy.
 
@@ -311,17 +365,18 @@ def spawn_healthy_server(
     print(f"\n  Running llama-server (model: {model_name}, port: {port}){label}...")
     _emit(f"  Running llama-server (model: {model_name}, port: {port}){label}...")
 
+    engine = normalize_engine(engine)
     try:
-        sp = spawn_server(server_path, model_path, port, extra_flags, on_stderr=on_stderr)
+        sp = spawn_server(server_path, model_path, port, extra_flags, on_stderr=on_stderr, engine=engine)
     except FileNotFoundError:
-        logger.error("llama-server not found at: %s", server_path)
-        print(f"  FAILED: llama-server not found at: {server_path}")
-        _emit(f"  → llama-server not found at {server_path}")
+        logger.error("%s not found at: %s", engine, server_path)
+        print(f"  FAILED: {engine} not found at: {server_path}")
+        _emit(f"  → {engine} not found at {server_path}")
         return None
     except Exception:
-        logger.exception("Failed to start llama-server")
-        print("  FAILED: could not start llama-server")
-        _emit("  → failed to start llama-server")
+        logger.exception("Failed to start %s", engine)
+        print(f"  FAILED: could not start {engine}")
+        _emit(f"  → failed to start {engine}")
         return None
 
     if not _await_health(sp, timeout, _emit, log_stderr_to_console=on_debug is None):
@@ -353,14 +408,16 @@ def _kill_server(sp: _ServerProcess | None):
         print(f"  llama-server (pid={pid}) stopped.")
 
 
-def _discover_model_name(base_url: str) -> str:
+def _discover_model_name(base_url: str, engine: str = ENGINE_LLAMA) -> str:
     """Fetch the currently loaded model name from /v1/models.
 
     Prefers the model whose status is "loaded". Falls back to the first
     model in the list, then to "llama" if nothing is available.
-    Strips trailing .gguf extension and full filesystem paths - some
-    llama-server builds reject model names that include the extension
-    or the full path in chat completions.
+    llama-server names may be full paths with a .gguf extension - stripped
+    to the filename stem, since some builds reject paths/extensions in
+    chat completions. Basalt ids are aliases, used verbatim: they can
+    contain dots (e.g. `muse-glimmer-1.5-30b-code`), so stemming them
+    would truncate the id.
     """
     def _clean_name(raw: str) -> str:
         """Strip .gguf extension and filesystem path, returning just the model filename."""
@@ -376,21 +433,36 @@ def _discover_model_name(base_url: str) -> str:
             for m in models:
                 status = m.get("status", {})
                 if isinstance(status, dict) and status.get("value") == "loaded":
-                    return _clean_name(m.get("id", "llama"))
+                    return m.get("id", "llama") if normalize_engine(engine) == ENGINE_BASALT else _clean_name(m.get("id", "llama"))
             # Fallback: first model
             if models:
-                return _clean_name(models[0].get("id", "llama"))
+                return models[0].get("id", "llama") if normalize_engine(engine) == ENGINE_BASALT else _clean_name(models[0].get("id", "llama"))
     except (error.URLError, json.JSONDecodeError, KeyError):
         pass
     return "llama"
 
 
-def _discover_slot_count(base_url: str, model_name: str) -> int:
-    """Query /slots to determine how many parallel slots the server has.
+def _discover_slot_count(base_url: str, model_name: str, engine: str = ENGINE_LLAMA) -> int:
+    """Determine how many parallel slots the server has for the model.
 
+    Basalt reports it authoritatively as ``basalt.slots`` on the model's
+    /v1/models row (its --max-running); /slots there lists the *shown*
+    model's slots and ignores the model query, so prefer the row.
+    llama-server has no such field, so it uses the /slots list length.
     Returns the number of slots (parallelism). Falls back to 1 if the
     endpoint is unavailable or returns an error.
     """
+    if normalize_engine(engine) == ENGINE_BASALT:
+        try:
+            with request.urlopen(f"{base_url}/v1/models", timeout=_HTTP_TIMEOUT) as resp:
+                for m in json.loads(resp.read().decode("utf-8")).get("data", []):
+                    if m.get("id") == model_name:
+                        slots = (m.get("basalt") or {}).get("slots")
+                        if isinstance(slots, int) and slots >= 1:
+                            logger.info("Discovered %d slot(s) from /v1/models basalt.slots", slots)
+                            return slots
+        except (error.URLError, json.JSONDecodeError, KeyError, OSError, ValueError):
+            pass
     # Percent-encode: model names may contain spaces (GGUF file stems); a
     # raw space makes the request line invalid and urlopen raises
     # InvalidURL, which would escape the fallback below.
@@ -446,7 +518,7 @@ def _warmup_slot(base_url: str, data: bytes, slot_num: int, deadline: float) -> 
     return False
 
 
-def _warmup_chat_endpoint(base_url: str, model_name: str, num_slots: int):
+def _warmup_chat_endpoint(base_url: str, model_name: str, num_slots: int, engine: str = ENGINE_LLAMA):
     """Send minimal chat completions to warm up the chat handler and parallel slots.
 
     With --no-warmup + --parallel N, /health returns 200 before the chat
@@ -460,6 +532,8 @@ def _warmup_chat_endpoint(base_url: str, model_name: str, num_slots: int):
         "messages": [{"role": "user", "content": _WARMUP_PROMPT}],
         "max_tokens": 1,
     }
+    if normalize_engine(engine) == ENGINE_BASALT:
+        payload["reasoning_effort"] = "none"
     data = json.dumps(payload).encode("utf-8")
 
     deadline = time.monotonic() + 30  # 30s max total for warmup

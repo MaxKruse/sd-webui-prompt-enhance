@@ -62,6 +62,7 @@ from prompt_enhancer.server import (
     _discover_slot_count,
     _kill_server,
     _warmup_chat_endpoint,
+    normalize_engine,
     spawn_healthy_server,
 )
 
@@ -106,14 +107,14 @@ def test_preset_loading():
     return presets
 
 
-def test_command_build(server_path: str, model_path: str, extra_flags: str):
+def test_command_build(server_path: str, model_path: str, extra_flags: str, engine: str = "llama"):
     _print_header("Command Construction")
 
     port = random.choice(_PORT_RANGE)  # dummy port for dry-run display
-    cmd = _build_command(server_path, model_path, port, extra_flags)
+    cmd = _build_command(server_path, model_path, port, extra_flags, engine=engine)
 
     print(f"\n  Binary:        {cmd[0]}")
-    print(f"  Model:         {cmd[2]}")
+    print(f"  Model:         {model_path}")
     print(f"  Extra flags:   {extra_flags or '(none)'}")
 
     print("\n  Full command (shell):")
@@ -166,6 +167,7 @@ def test_single(
     extra_flags: str,
     request_timeout: float = 120,
     startup_timeout: float | None = None,
+    engine: str = "llama",
 ):
     """Single-prompt mode: start server, send one prompt, kill server."""
     _print_header("Live Inference Test (Single Prompt)")
@@ -180,6 +182,7 @@ def test_single(
         extra_flags=extra_flags,
         request_timeout=request_timeout,
         startup_timeout=startup_timeout,
+        engine=engine,
     )
 
     elapsed = time.monotonic() - start
@@ -193,10 +196,10 @@ def test_single(
     return result
 
 
-def _start_server(server_path: str, model_path: str, extra_flags: str, startup_timeout: float | None = None):
-    """Start a llama-server (with drained output pipes) and return
+def _start_server(server_path: str, model_path: str, extra_flags: str, startup_timeout: float | None = None, engine: str = "llama"):
+    """Start a server (with drained output pipes) and return
     (base_url, sp) or (None, None) on failure."""
-    sp = spawn_healthy_server(server_path, model_path, extra_flags, startup_timeout=startup_timeout)
+    sp = spawn_healthy_server(server_path, model_path, extra_flags, startup_timeout=startup_timeout, engine=engine)
     if sp is None:
         return None, None
     return sp.base_url, sp
@@ -211,6 +214,7 @@ def test_batch(
     request_timeout: float = 120,
     concurrency: int = 0,
     startup_timeout: float | None = None,
+    engine: str = "llama",
 ):
     """Batch mode: start ONE server, send prompts in buckets, collect all, kill.
 
@@ -221,7 +225,7 @@ def test_batch(
     _print_header(f"Live Inference Test (Batch — {len(user_prompts)} prompt(s))")
 
     # Start a single server
-    base_url, server_proc = _start_server(server_path, model_path, extra_flags, startup_timeout)
+    base_url, server_proc = _start_server(server_path, model_path, extra_flags, startup_timeout, engine=engine)
     if not base_url:
         return None
 
@@ -229,14 +233,14 @@ def test_batch(
     prompts_to_enhance = list(enumerate(user_prompts))
 
     # Discover the loaded model name and parallel slot count
-    model_name = _discover_model_name(base_url)
-    slot_count = _discover_slot_count(base_url, model_name)
+    model_name = _discover_model_name(base_url, engine=engine)
+    slot_count = _discover_slot_count(base_url, model_name, engine=engine)
     bucket_size = concurrency or slot_count
     num_buckets = (len(prompts_to_enhance) + bucket_size - 1) // bucket_size
 
     # Warm up the chat endpoint - /health returns 200 before parallel slots
     # are initialized, causing HTTP 400 on the first real request.
-    _warmup_chat_endpoint(base_url, model_name, num_slots=slot_count)
+    _warmup_chat_endpoint(base_url, model_name, num_slots=slot_count, engine=engine)
 
     # Send prompts in buckets with cross-bucket variation
     print(
@@ -250,6 +254,7 @@ def test_batch(
             max_concurrent=bucket_size,
             request_timeout=request_timeout,
             vary_across_buckets=True,
+            engine=engine,
         )
     finally:
         # Kill the server even if the batch raised: never leak a
@@ -307,8 +312,10 @@ def main():
         type=str,
         help="File with one prompt per line for batch mode (appended to --prompt / --prompts)",
     )
-    parser.add_argument("--model", type=str, help="Path to .gguf model file")
-    parser.add_argument("--server", type=str, default="llama-server", help="Path to llama-server binary")
+    parser.add_argument("--engine", choices=["llama", "basalt"], default="llama",
+                        help="Inference engine (default: llama)")
+    parser.add_argument("--model", type=str, help="Path to .gguf model file (llama) or .basalt pack (basalt)")
+    parser.add_argument("--server", type=str, default=None, help="Server binary path (default: basalt for --engine basalt, else llama-server)")
     parser.add_argument("--flags", type=str, default="", help="Extra inference flags for llama-server")
     parser.add_argument("--dry-run", action="store_true", help="Build command but don't execute")
     parser.add_argument(
@@ -373,10 +380,12 @@ def main():
 
     # --- Command construction ---
     # test_command_build prints the command; the return value is unused here.
+    args.server = args.server or ("basalt" if args.engine == "basalt" else "llama-server")
     _ = test_command_build(
         server_path=args.server,
         model_path=args.model or "",
         extra_flags=args.flags,
+        engine=normalize_engine(args.engine),
     )
 
     if args.dry_run:
@@ -408,6 +417,7 @@ def main():
             request_timeout=args.timeout,
             concurrency=args.concurrency,
             startup_timeout=args.startup_timeout,
+            engine=args.engine,
         )
     else:
         test_single(
@@ -418,6 +428,7 @@ def main():
             extra_flags=args.flags,
             request_timeout=args.timeout,
             startup_timeout=args.startup_timeout,
+            engine=args.engine,
         )
 
     _print_header("All tests complete")

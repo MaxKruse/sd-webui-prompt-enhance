@@ -15,10 +15,19 @@ def on_ui_settings():
     section = ("llama_enhance", "LLama Server Enhance")
 
     shared.opts.add_option(
+        key="llama_enhance_engine",
+        info=shared.OptionInfo(
+            "llama",
+            label="Inference engine: llama = llama.cpp llama-server (GGUF); basalt = Basalt serve (.basalt packs)",
+            choices=["llama", "basalt"],
+            section=section,
+        ),
+    )
+    shared.opts.add_option(
         key="llama_enhance_server_path",
         info=shared.OptionInfo(
             "llama-server",
-            label="llama-server path: Path to the llama-server binary (default: llama-server from PATH)",
+            label="Server binary path: Path to llama-server (llama) or basalt (basalt) (default: llama-server from PATH)",
             section=section,
         ),
     )
@@ -26,7 +35,7 @@ def on_ui_settings():
         key="llama_enhance_model_path",
         info=shared.OptionInfo(
             "",
-            label="Model path: Full path to the .gguf model file",
+            label="Model path: Full path to the .gguf model file (llama) or .basalt pack (basalt)",
             section=section,
         ),
     )
@@ -50,7 +59,7 @@ def on_ui_settings():
         key="llama_enhance_extra_flags",
         info=shared.OptionInfo(
             "",
-            label="Inference flags: Extra flags passed to llama-server (e.g. -ngl 99 --temp 0.8 --top-p 0.9)",
+            label="Inference flags: Extra flags for the engine (llama: -ngl 99 --temp 0.8; basalt: --max-running 4 --kv int8)",
             section=section,
         ),
     )

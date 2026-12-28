@@ -40,9 +40,10 @@ All settings are in **Settings -> LLama Server Enhance**:
 
 | Setting | Description |
 |---------|-------------|
-| **llama-server path** | Path to the `llama-server` binary (default: `llama-server` from PATH) |
-| **Model path** | Full path to your `.gguf` model file |
-| **Inference flags** | Extra flags passed to `llama-server` (e.g., `-ngl 99 --temp 0.8 --top-p 0.9`) |
+| **Inference engine** | `llama` = llama.cpp `llama-server` (GGUF); `basalt` = Basalt `serve` (`.basalt` packs) |
+| **Server binary path** | Path to `llama-server` or `basalt` (default: engine name from PATH) |
+| **Model path** | Full path to your `.gguf` model file (llama) or `.basalt` pack (basalt) |
+| **Inference flags** | Extra flags for the engine (llama: `-ngl 99 --temp 0.8`; basalt: `--max-running 4 --kv int8`, or `--config <file>` for a multi-model config) |
 | **Request timeout** | Seconds to wait for a single LLM request before retrying (default: `120`) |
 | **Server startup timeout** | Seconds to wait for `llama-server` to load the model and become healthy (default: `60`) |
 
@@ -174,9 +175,13 @@ python test_llm.py --preset anima --model C:/models/my-model.gguf --startup-time
 
 A debug log is written to `enhance_debug.log` in the extension root directory. It records every step of the enhancement pipeline with timestamps, plus the server's own stderr streamed live as `[llama-server]` lines - model load progress, per-task logs, OOM errors. On failure it also captures the last 3000 characters of the server's stderr. The log rotates to `enhance_debug.log.1` automatically once it exceeds 5MB (one backup generation is kept).
 
+## Basalt engine
+
+With **Inference engine = basalt**, the extension spawns `basalt serve --model <pack.basalt> --alias <stem> --port <ephemeral> --max-running 2` instead of `llama-server`, waits for `/health` to report `loaded: true` (Basalt answers 200 while still loading), discovers the model alias and parallel slot count from `/v1/models` (`basalt.slots`), and pins `reasoning_effort: "none"` on chat requests so reasoning models answer directly. Pass `--config <file>` in Inference flags to use a multi-model Basalt config instead of a single `--model`. Everything downstream is identical - same OpenAI-compatible `/v1/chat/completions`, same bucketing and presets. A pre-existing Basalt server (e.g. omp's on :8080) is *not* reused: the extension always spawns its own transient server on a free ephemeral port and kills it afterwards, so keep the configured startup timeout generous for large packs.
+
 ## Requirements
 
 - **Stable Diffusion WebUI Forge** (or compatible Auto1111 fork)
-- **llama.cpp** - specifically the `llama-server` binary
-- A GGUF model file
+- **llama.cpp** - specifically the `llama-server` binary (llama engine), or **Basalt** - the `basalt` binary (basalt engine)
+- A GGUF model file (llama) or a `.basalt` pack (basalt)
 - **aiohttp** (Python) - used by the batch pipeline. Installed automatically at startup by `install.py` (`aiohttp>=3.9,<4`)

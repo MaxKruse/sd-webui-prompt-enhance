@@ -24,6 +24,7 @@ from prompt_enhancer.prompts import assemble_system_prompt
 # call itself (TypeError) instead of the server.py helper.
 from prompt_enhancer.server import (
     _SERVER_STARTUP_TIMEOUT,
+    normalize_engine,
 )
 from prompt_enhancer.server import (
     spawn_healthy_server as _spawn_server_impl,
@@ -75,9 +76,18 @@ def read_startup_timeout() -> float:
     )
 
 
+def read_engine() -> str:
+    """The inference engine: 'basalt' or 'llama' (default for anything else)."""
+    return normalize_engine(getattr(shared.opts, "llama_enhance_engine", "llama"))
+
+
 def read_server_path() -> str:
-    """The llama-server binary path; defaults to 'llama-server' from PATH."""
-    return getattr(shared.opts, "llama_enhance_server_path", "") or "llama-server"
+    """The server binary path; defaults to 'basalt' for the basalt engine,
+    'llama-server' otherwise (both from PATH)."""
+    explicit = getattr(shared.opts, "llama_enhance_server_path", "") or ""
+    if explicit:
+        return explicit
+    return "basalt" if read_engine() == "basalt" else "llama-server"
 
 
 def read_model_path() -> str:
@@ -147,4 +157,5 @@ def spawn_healthy_server(on_debug, label: str = ""):
         on_stderr=_on_stderr,
         on_debug=on_debug,
         label=label,
+        engine=read_engine(),
     )

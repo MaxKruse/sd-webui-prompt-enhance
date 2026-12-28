@@ -101,6 +101,7 @@ class _FakeSp:
 
     def __init__(self, base_url: str):
         self.base_url = base_url
+        self.engine = "llama"
 
     def stderr_tail(self, max_chars: int = 3000) -> str:
         return ""
