@@ -59,6 +59,9 @@ def on_ui_settings():
          "KV pool mode (basalt only): on (grows/shrinks), full (all slots' KV allocated at start), "
          "or a token count floor (e.g. 300000). Empty = server default (on)",
          component=gr.Dropdown, component_args={"choices": ["", "on", "full"]}, section=section)
+    _add("prompt_enhance_vision", "off",
+         "Vision input (basalt only): off (default, text-only enhancement), dynamic, or cpu",
+         component=gr.Dropdown, component_args={"choices": ["off", "dynamic", "cpu"]}, section=section)
     _add("prompt_enhance_config_path", "",
          "Basalt config file (basalt only): JSON config with its own model list; suppresses the model path. Empty = single model",
          section=section)

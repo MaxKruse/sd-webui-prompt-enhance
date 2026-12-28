@@ -116,6 +116,7 @@ class SpawnOptions:
     ngl: int = -1             # llama -ngl only; -1 = unset
     kv: str = ""              # basalt --kv only (fp16, int8, nvfp4, k8v4, k8v5)
     kv_pool: str = ""          # basalt --kv-pool only (on, full, or a token count)
+    vision: str = "off"        # basalt --vision only; enhancement is text-only, never image input
     config_path: str = ""     # basalt --config only; suppresses --model/--alias
     extra_flags: str = ""
 
@@ -161,6 +162,7 @@ def _build_command(
         _add_field(cmd, user_flags, ("--max-context",), "--max-context", options.max_context)
         _add_field(cmd, user_flags, ("--kv",), "--kv", options.kv)
         _add_field(cmd, user_flags, ("--kv-pool",), "--kv-pool", options.kv_pool)
+        _add_field(cmd, user_flags, ("--vision",), "--vision", options.vision)
         _add_field(cmd, user_flags, ("--temperature", "--temp"), "--temperature", options.temperature)
         _add_field(cmd, user_flags, ("--top-p",), "--top-p", options.top_p)
         _add_field(cmd, user_flags, ("--top-k",), "--top-k", options.top_k)

@@ -327,6 +327,7 @@ def main():
     parser.add_argument("--ngl", type=int, default=-1, help="GPU layers, llama only (-1 = server default)")
     parser.add_argument("--kv", type=str, default="", help="KV cache type, basalt only (fp16, int8, nvfp4, k8v4, k8v5)")
     parser.add_argument("--kv-pool", type=str, default="", help="KV pool mode, basalt only (on, full, or token count)")
+    parser.add_argument("--vision", type=str, default="off", help="Vision input, basalt only (off, dynamic, cpu)")
     parser.add_argument("--config", type=str, default="", help="Basalt config file (suppresses --model/--alias)")
     parser.add_argument("--dry-run", action="store_true", help="Build command but don't execute")
     parser.add_argument(
@@ -395,7 +396,7 @@ def main():
     spawn_options = SpawnOptions(
         parallel=args.parallel, temperature=args.temperature, top_p=args.top_p,
         top_k=args.top_k, min_p=args.min_p, max_context=args.max_context,
-        ngl=args.ngl, kv=args.kv, kv_pool=args.kv_pool, config_path=args.config, extra_flags=args.flags,
+        ngl=args.ngl, kv=args.kv, kv_pool=args.kv_pool, vision=args.vision, config_path=args.config, extra_flags=args.flags,
     )
     _ = test_command_build(
         server_path=args.server,

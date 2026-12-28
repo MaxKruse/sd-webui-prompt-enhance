@@ -141,6 +141,7 @@ def read_spawn_options() -> SpawnOptions:
         ngl=num("prompt_enhance_ngl", -1),
         kv=_get_opt("prompt_enhance_kv", "") or "",
         kv_pool=_get_opt("prompt_enhance_kv_pool", "") or "",
+        vision=_get_opt("prompt_enhance_vision", "off") or "off",
         config_path=_get_opt("prompt_enhance_config_path", "") or "",
         extra_flags=read_extra_flags(),
     )
