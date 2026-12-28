@@ -69,6 +69,8 @@ class _FakeBasalt(BaseHTTPRequestHandler):
 def main() -> int:
     print("=== command build ===")
     cmd = _build_command("C:/Dev/basalt/bin/basalt.exe", "C:/models/Muse-Glimmer-1.5-30B.basalt", 51234, SpawnOptions(), engine="basalt")
+    check("spec is undefined by default (Basalt pack drafter applies)",
+          not any("spec" in token for token in cmd), repr(cmd))
     check("basalt uses `serve` subcommand", cmd[1] == "serve", repr(cmd))
     check("basalt passes --model", "--model" in cmd and "C:/models/Muse-Glimmer-1.5-30B.basalt" in cmd, repr(cmd))
     check("basalt aliases to file stem", "--alias" in cmd and "Muse-Glimmer-1.5-30B" in cmd, repr(cmd))
