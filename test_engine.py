@@ -81,10 +81,13 @@ def main() -> int:
     check("--config flag suppresses --model/--alias", "--model" not in cmd and "--alias" not in cmd, repr(cmd))
     cmd = _build_command("basalt", "m.basalt", 51234, SpawnOptions(config_path="cfg.json"), engine="basalt")
     check("config_path field suppresses --model/--alias", "--model" not in cmd and "--alias" not in cmd and "--config" in cmd, repr(cmd))
-    cmd = _build_command("basalt", "m.basalt", 51234, SpawnOptions(parallel=4, kv="int8", temperature=0.8, max_context=32768), engine="basalt")
+    cmd = _build_command("basalt", "m.basalt", 51234, SpawnOptions(parallel=4, kv="int8", kv_pool="full", temperature=0.8, max_context=32768), engine="basalt")
     check("basalt fields map to flags", "--max-running" in cmd and cmd[cmd.index("--max-running") + 1] == "4"
-          and cmd[cmd.index("--kv") + 1] == "int8" and cmd[cmd.index("--temperature") + 1] == "0.8"
+          and cmd[cmd.index("--kv") + 1] == "int8" and cmd[cmd.index("--kv-pool") + 1] == "full"
+          and cmd[cmd.index("--temperature") + 1] == "0.8"
           and cmd[cmd.index("--max-context") + 1] == "32768", repr(cmd))
+    cmd = _build_command("llama-server", "m.gguf", 51234, SpawnOptions(kv_pool="full"))
+    check("kv_pool ignored by llama", "--kv-pool" not in cmd, repr(cmd))
     cmd = _build_command("basalt", "m.basalt", 51234, SpawnOptions(parallel=4, extra_flags="--max-running 9"), engine="basalt")
     check("extra_flags --max-running beats parallel field", cmd.count("--max-running") == 1 and cmd[cmd.index("--max-running") + 1] == "9", repr(cmd))
     cmd = _build_command("llama-server", "m.gguf", 51234, SpawnOptions())

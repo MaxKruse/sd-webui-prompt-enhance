@@ -55,6 +55,10 @@ def on_ui_settings():
          "KV cache type (basalt only): fp16, int8, nvfp4, k8v4, or k8v5. Empty = server default",
          component=gr.Dropdown, component_args={"choices": ["", "fp16", "int8", "nvfp4", "k8v4", "k8v5"]},
          section=section)
+    _add("prompt_enhance_kv_pool", "",
+         "KV pool mode (basalt only): on (grows/shrinks), full (all slots' KV allocated at start), "
+         "or a token count floor (e.g. 300000). Empty = server default (on)",
+         component=gr.Dropdown, component_args={"choices": ["", "on", "full"]}, section=section)
     _add("prompt_enhance_config_path", "",
          "Basalt config file (basalt only): JSON config with its own model list; suppresses the model path. Empty = single model",
          section=section)

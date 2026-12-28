@@ -140,6 +140,7 @@ def read_spawn_options() -> SpawnOptions:
         max_context=max(0, num("prompt_enhance_max_context", 0)),
         ngl=num("prompt_enhance_ngl", -1),
         kv=_get_opt("prompt_enhance_kv", "") or "",
+        kv_pool=_get_opt("prompt_enhance_kv_pool", "") or "",
         config_path=_get_opt("prompt_enhance_config_path", "") or "",
         extra_flags=read_extra_flags(),
     )
