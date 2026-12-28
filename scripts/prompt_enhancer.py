@@ -80,7 +80,7 @@ def _free_gpu_memory():
         _DEBUG_LOG.write("  WARNING: could not free GPU memory (backend module unavailable)")
 
 
-class LlamaServerEnhance(scripts.Script):
+class PromptEnhance(scripts.Script):
     """Enhance positive prompts through a local LLM (llama-server)."""
 
     # NOTE: sorting_priority only orders this always-visible UI accordion
@@ -92,7 +92,7 @@ class LlamaServerEnhance(scripts.Script):
     sorting_priority = 999
 
     def title(self):
-        return "LLama Server Enhance"
+        return "Prompt Enhance"
 
     def show(self, is_img2img):
         return scripts.AlwaysVisible
@@ -107,7 +107,7 @@ class LlamaServerEnhance(scripts.Script):
         )
         with InputAccordion(
             value=False,
-            label="LLama Server Enhance",
+            label="Prompt Enhance",
             elem_id=self.elem_id("main-accordion"),
         ) as enable:
             gr.HTML(
@@ -218,14 +218,14 @@ class LlamaServerEnhance(scripts.Script):
         # 1. Binary check
         binary = str(Path(server_path).resolve()) if Path(server_path).is_file() else shutil.which(server_path)
         if not binary:
-            msg = f"Binary: FAILED - {server_path!r} not found. Set 'llama-server path' in Settings -> LLama Server Enhance."
+            msg = f"Binary: FAILED - {server_path!r} not found. Set 'Server binary path' in Settings -> Prompt Enhance."
             _DEBUG_LOG.write(f"  → {msg}")
             return False, [msg]
         _DEBUG_LOG.write(f"  binary: {binary}")
 
         # 2. Model file check
         if not model_path or not Path(model_path).is_file():
-            msg = f"Model: FAILED - {model_path or '<not set>'!r} not found. Set 'Model path' in Settings -> LLama Server Enhance."
+            msg = f"Model: FAILED - {model_path or '<not set>'!r} not found. Set 'Model path' in Settings -> Prompt Enhance."
             _DEBUG_LOG.write(f"  → {msg}")
             return False, [f"Binary: OK ({binary})", msg]
         _DEBUG_LOG.write(f"  model: {model_path}")
@@ -345,7 +345,7 @@ class LlamaServerEnhance(scripts.Script):
             _DEBUG_LOG.write(f"  → negative enhancement skipped: preset '{resolved}' ignores negative prompts")
 
         if not _opts.read_model_path():
-            print("  Llama Enhance: skipping - no model path set (Settings > LLama Server Enhance > Model path)")
+            print("  Prompt Enhance: skipping - no model path set (Settings > Prompt Enhance > Model path)")
             logger.warning("Model path not set, skipping enhancement")
             _DEBUG_LOG.write("  → model path not set, skipping")
             return None

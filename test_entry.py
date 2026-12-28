@@ -213,7 +213,7 @@ def _fake_spawn(on_debug, label: str = ""):
 
 
 _mod._opts.spawn_healthy_server = _fake_spawn
-entry = _mod.LlamaServerEnhance()
+entry = _mod.PromptEnhance()
 
 
 def _set_opts(**kwargs):
@@ -256,8 +256,8 @@ def test_process_happy_path():
         _set_opts(
             forge_preset="anima",
             sd_model_checkpoint="",
-            llama_enhance_model_path=MODEL_FILE,
-            llama_enhance_server_path=sys.executable,
+            prompt_enhance_model_path=MODEL_FILE,
+            prompt_enhance_server_path=sys.executable,
         )
         _set_state()
         _sp_to_return_set(base_url)
@@ -289,8 +289,8 @@ def test_process_skips_when_enhancement_in_progress():
     try:
         _set_opts(
             forge_preset="anima",
-            llama_enhance_model_path=MODEL_FILE,
-            llama_enhance_server_path=sys.executable,
+            prompt_enhance_model_path=MODEL_FILE,
+            prompt_enhance_server_path=sys.executable,
         )
         _reset_counters()
         p = _fake_p()
@@ -318,8 +318,8 @@ def test_test_server_busy_while_enhancement_running():
     try:
         _set_opts(
             forge_preset="anima",
-            llama_enhance_model_path=MODEL_FILE,
-            llama_enhance_server_path=sys.executable,
+            prompt_enhance_model_path=MODEL_FILE,
+            prompt_enhance_server_path=sys.executable,
         )
         _set_state()
         _sp_to_return_set(base_url)
@@ -343,8 +343,8 @@ def test_test_server_blocked_during_generation_job():
     try:
         _set_opts(
             forge_preset="anima",
-            llama_enhance_model_path=MODEL_FILE,
-            llama_enhance_server_path=sys.executable,
+            prompt_enhance_model_path=MODEL_FILE,
+            prompt_enhance_server_path=sys.executable,
         )
         _set_state(job="txt2img")
         _sp_to_return_set(base_url)
@@ -360,7 +360,7 @@ def test_test_server_blocked_during_generation_job():
 
 def test_process_disabled():
     print("\n[process] accordion closed: no GPU free, no spawn")
-    _set_opts(forge_preset="anima", llama_enhance_model_path=MODEL_FILE)
+    _set_opts(forge_preset="anima", prompt_enhance_model_path=MODEL_FILE)
     _reset_counters()
     p = _fake_p()
     entry.process(p, False, "Once", "Auto (server slots)", False)
@@ -384,7 +384,7 @@ def test_metadata_callback_ordering():
     # names exactly, so a section that carries a directory segment (e.g. an
     # extra "scripts/") is silently ignored - the ordering pin is a no-op.
     canonical = parser.get("Extension", "Name", fallback="").strip().lower()
-    expected = f"callbacks/{canonical}/prompt_enhancer.py/script_process/LlamaServerEnhance"
+    expected = f"callbacks/{canonical}/prompt_enhancer.py/script_process/PromptEnhance"
     check("section name carries no directory segment", sections[0] == expected,
           f"{sections[0]!r} != {expected!r}")
     after = parser.get(sections[0], "After", fallback="")

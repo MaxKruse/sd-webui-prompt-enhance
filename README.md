@@ -1,8 +1,8 @@
-# sd-webui-llama-server-enhance
+# sd-webui-prompt-enhance
 
-LLM-powered prompt enhancement for **Stable Diffusion WebUI Forge**, using [llama.cpp](https://github.com/ggerganov/llama.cpp)'s `llama-server` HTTP API.
+LLM-powered prompt enhancement for **Stable Diffusion WebUI Forge**, using a local OpenAI-compatible inference engine - [llama.cpp](https://github.com/ggerganov/llama.cpp)'s `llama-server` (GGUF) or [Basalt](https://github.com/jesdga95/basalt) (`.basalt` packs).
 
-Drop this extension into your `extensions/` folder and get per-image prompt enhancement powered by any local GGUF model - no cloud API keys needed.
+Drop this extension into your `extensions/` folder and get per-image prompt enhancement powered by any local model - no cloud API keys needed.
 
 ## Features
 
@@ -14,7 +14,7 @@ Drop this extension into your `extensions/` folder and get per-image prompt enha
   - **Per image** - enhance each prompt individually (batch-optimized: one server, strict buckets of the server's slot count, cross-bucket variation so similar prompts don't clone)
   - **Once** - enhance one prompt and apply it to all images in the batch
 - **Test server button** - in the UI accordion: validates the binary, model file, and inference flags with a live spawn + health check + small chat request, without generating anything. Exactly one `llama-server` at a time: the button reports busy while a generation is enhancing (or another test runs), and vice versa a generation skips enhancement for that batch
-- **Accordion open = enabled** - enhancement runs only while the "LLama Server Enhance" accordion is open; closing it disables the extension for the next generation
+- **Accordion open = enabled** - enhancement runs only while the "Prompt Enhance" accordion is open; closing it disables the extension for the next generation
 - **Visible skips** - if the Forge UI preset has no LLM preset mapping, the preset file is missing, the model path is unset, the preset ignores negative prompts, or another enhancement/server test holds the single llama-server slot, the extension prints the reason in the console instead of skipping silently
 - **OpenAI-compatible API** - works with any model that `llama-server` can load
 
@@ -23,29 +23,35 @@ Drop this extension into your `extensions/` folder and get per-image prompt enha
 1. Clone or copy this repository into your WebUI Forge extensions folder:
 
    ```
-   extensions/sd-webui-llama-server-enhance/
+   extensions/sd-webui-prompt-enhance/
    ```
 
    The extension's one Python dependency (`aiohttp`) is **installed automatically** at startup by the host (via the extension's `install.py`) - no manual pip step. If you launch Forge with `--skip-install` or the auto-install fails, install it manually in the host venv: `python -m pip install -r requirements.txt`.
 
 2. Ensure `llama-server` is available in your `PATH` or set the full path in WebUI settings.
 
-3. Set your model path in **Settings -> LLama Server Enhance**.
+3. Set your model path in **Settings -> Prompt Enhance**.
 
 4. Restart WebUI Forge.
 
 ## Configuration
 
-All settings are in **Settings -> LLama Server Enhance**:
+All settings are in **Settings -> Prompt Enhance**. Inference options are individual fields; `Extra flags` is an escape hatch appended last and overriding the fields:
 
 | Setting | Description |
 |---------|-------------|
 | **Inference engine** | `llama` = llama.cpp `llama-server` (GGUF); `basalt` = Basalt `serve` (`.basalt` packs) |
 | **Server binary path** | Path to `llama-server` or `basalt` (default: engine name from PATH) |
 | **Model path** | Full path to your `.gguf` model file (llama) or `.basalt` pack (basalt) |
-| **Inference flags** | Extra flags for the engine (llama: `-ngl 99 --temp 0.8`; basalt: `--max-running 4 --kv int8`, or `--config <file>` for a multi-model config) |
+| **Parallel requests** | Max concurrent requests (llama `--parallel` / basalt `--max-running`). `0` = engine default |
+| **Temperature / Top-p / Top-k / Min-p** | Sampling parameters. `0` = server default |
+| **Max context** | Context size in tokens (llama `-c` / basalt `--max-context`). `0` = server default |
+| **GPU layers** | llama only: `-ngl`. `-1` = server default |
+| **KV cache type** | basalt only: `fp16`, `int8`, `nvfp4`, `k8v4`, `k8v5`. Empty = server default |
+| **Basalt config file** | basalt only: JSON config with its own model list; suppresses the model path. Empty = single model |
+| **Extra flags** | Additional engine flags, appended last and overriding the fields above |
 | **Request timeout** | Seconds to wait for a single LLM request before retrying (default: `120`) |
-| **Server startup timeout** | Seconds to wait for `llama-server` to load the model and become healthy (default: `60`) |
+| **Server startup timeout** | Seconds to wait for the server to load the model and become healthy (default: `60`) |
 
 ## Presets
 
@@ -96,7 +102,7 @@ This allows the LLM to frame compositions, describe layouts, and choose appropri
 
 ## Dynamic Prompts Integration
 
-When the [sd-dynamic-prompts](https://github.com/DecadenceAI/sd-dynamic-prompts) extension is installed, the two run in a **fixed order: DP first, this extension second.** Forge orders `process()` callbacks by extension discovery (directory name, alphabetical - `sd-dynamic-prompts` sorts before `sd-webui-llama-server-enhance`), and the extension's `metadata.ini` declares the order explicitly with a callback-ordering instruction (`LlamaServerEnhance` after DP's `Script` callback). If DP is not installed, the instruction is simply ignored.
+When the [sd-dynamic-prompts](https://github.com/DecadenceAI/sd-dynamic-prompts) extension is installed, the two run in a **fixed order: DP first, this extension second.** Forge orders `process()` callbacks by extension discovery (directory name, alphabetical - `sd-dynamic-prompts` sorts before `sd-webui-prompt-enhance`), and the extension's `metadata.ini` declares the order explicitly with a callback-ordering instruction (`PromptEnhance` after DP's `Script` callback). If DP is not installed, the instruction is simply ignored.
 
 Because DP expands wildcards and variants before we see the prompt, the LLM never sees raw `__wildcard__` tokens - it only enhances already-expanded text. The remaining DP-related hazard is variant syntax the LLM *invents* in its output: nothing expands tokens after this point, so unescaped they would reach the model verbatim. They are escaped instead.
 
@@ -177,7 +183,7 @@ A debug log is written to `enhance_debug.log` in the extension root directory. I
 
 ## Basalt engine
 
-With **Inference engine = basalt**, the extension spawns `basalt serve --model <pack.basalt> --alias <stem> --port <ephemeral> --max-running 2` instead of `llama-server`, waits for `/health` to report `loaded: true` (Basalt answers 200 while still loading), discovers the model alias and parallel slot count from `/v1/models` (`basalt.slots`), and pins `reasoning_effort: "none"` on chat requests so reasoning models answer directly. Pass `--config <file>` in Inference flags to use a multi-model Basalt config instead of a single `--model`. Everything downstream is identical - same OpenAI-compatible `/v1/chat/completions`, same bucketing and presets. A pre-existing Basalt server (e.g. omp's on :8080) is *not* reused: the extension always spawns its own transient server on a free ephemeral port and kills it afterwards, so keep the configured startup timeout generous for large packs.
+With **Inference engine = basalt**, the extension spawns `basalt serve --model <pack.basalt> --alias <stem> --port <ephemeral> --max-running 2` instead of `llama-server`, waits for `/health` to report `loaded: true` (Basalt answers 200 while still loading), discovers the model alias and parallel slot count from `/v1/models` (`basalt.slots`), and pins `reasoning_effort: "none"` on chat requests so reasoning models answer directly. Set **Basalt config file** to use a multi-model Basalt config instead of a single `--model`. Everything downstream is identical - same OpenAI-compatible `/v1/chat/completions`, same bucketing and presets. A pre-existing Basalt server (e.g. omp's on :8080) is *not* reused: the extension always spawns its own transient server on a free ephemeral port and kills it afterwards, so keep the configured startup timeout generous for large packs.
 
 ## Requirements
 

@@ -87,7 +87,7 @@ def main():
     if stub.run_pip_calls:
         command, desc = stub.run_pip_calls[0]
         check(command == 'install "no-such-package-zzz>=1"', f"missing spec is installed, quoted for the shell: {command!r}")
-        check(desc is not None and "llama-server-enhance" in desc, "pip call carries a descriptive desc")
+        check(desc is not None and "prompt-enhance" in desc, "pip call carries a descriptive desc")
 
     # all satisfied -> no-op
     with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf8") as f:

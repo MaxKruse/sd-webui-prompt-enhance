@@ -57,28 +57,28 @@ def set_opts(**kwargs):
 
 def test_request_timeout():
     print("\n=== read_request_timeout ===")
-    set_opts(llama_enhance_timeout=90)
+    set_opts(prompt_enhance_timeout=90)
     check("int value passes through", o.read_request_timeout() == 90.0,
           repr(o.read_request_timeout()))
-    set_opts(llama_enhance_timeout="135")
+    set_opts(prompt_enhance_timeout="135")
     check("numeric string passes through", o.read_request_timeout() == 135.0,
           repr(o.read_request_timeout()))
-    set_opts(llama_enhance_timeout=0)
+    set_opts(prompt_enhance_timeout=0)
     check("zero falls back to the default", o.read_request_timeout() == float(DEFAULT_REQUEST_TIMEOUT),
           repr(o.read_request_timeout()))
-    set_opts(llama_enhance_timeout=-5)
+    set_opts(prompt_enhance_timeout=-5)
     check("negative falls back to the default", o.read_request_timeout() == float(DEFAULT_REQUEST_TIMEOUT),
           repr(o.read_request_timeout()))
-    set_opts(llama_enhance_timeout="abc")
+    set_opts(prompt_enhance_timeout="abc")
     check("non-numeric falls back to the default", o.read_request_timeout() == float(DEFAULT_REQUEST_TIMEOUT),
           repr(o.read_request_timeout()))
-    set_opts(llama_enhance_timeout="inf")
+    set_opts(prompt_enhance_timeout="inf")
     check("inf falls back to the default", o.read_request_timeout() == float(DEFAULT_REQUEST_TIMEOUT),
           repr(o.read_request_timeout()))
-    set_opts(llama_enhance_timeout="nan")
+    set_opts(prompt_enhance_timeout="nan")
     check("nan falls back to the default", o.read_request_timeout() == float(DEFAULT_REQUEST_TIMEOUT),
           repr(o.read_request_timeout()))
-    set_opts(llama_enhance_timeout=float("inf"))
+    set_opts(prompt_enhance_timeout=float("inf"))
     check("float inf falls back to the default", o.read_request_timeout() == float(DEFAULT_REQUEST_TIMEOUT),
           repr(o.read_request_timeout()))
     set_opts()
@@ -92,16 +92,16 @@ def test_request_timeout():
 
 def test_startup_timeout():
     print("\n=== read_startup_timeout ===")
-    set_opts(llama_enhance_startup_timeout=120)
+    set_opts(prompt_enhance_startup_timeout=120)
     check("int value passes through", o.read_startup_timeout() == 120.0,
           repr(o.read_startup_timeout()))
-    set_opts(llama_enhance_startup_timeout=-1)
+    set_opts(prompt_enhance_startup_timeout=-1)
     check("negative falls back to the default", o.read_startup_timeout() == float(_SERVER_STARTUP_TIMEOUT),
           repr(o.read_startup_timeout()))
-    set_opts(llama_enhance_startup_timeout="inf")
+    set_opts(prompt_enhance_startup_timeout="inf")
     check("inf falls back to the default", o.read_startup_timeout() == float(_SERVER_STARTUP_TIMEOUT),
           repr(o.read_startup_timeout()))
-    set_opts(llama_enhance_startup_timeout="nan")
+    set_opts(prompt_enhance_startup_timeout="nan")
     check("nan falls back to the default", o.read_startup_timeout() == float(_SERVER_STARTUP_TIMEOUT),
           repr(o.read_startup_timeout()))
     set_opts()
@@ -115,24 +115,36 @@ def test_startup_timeout():
 
 def test_path_and_flag_accessors():
     print("\n=== read_server_path / read_model_path / read_extra_flags ===")
-    set_opts(llama_enhance_server_path="C:/tools/llama-server.exe")
+    set_opts(prompt_enhance_server_path="C:/tools/llama-server.exe")
     check("server path passes through", o.read_server_path() == "C:/tools/llama-server.exe",
           repr(o.read_server_path()))
     set_opts()
     check("missing server path falls back to the PATH name", o.read_server_path() == "llama-server",
           repr(o.read_server_path()))
-    set_opts(llama_enhance_model_path="C:/models/m.gguf")
+    set_opts(prompt_enhance_model_path="C:/models/m.gguf")
     check("model path passes through", o.read_model_path() == "C:/models/m.gguf",
           repr(o.read_model_path()))
-    set_opts(llama_enhance_model_path="")
+    set_opts(prompt_enhance_model_path="")
     check("empty model path -> ''", o.read_model_path() == "", repr(o.read_model_path()))
     set_opts()
     check("missing model path -> ''", o.read_model_path() == "", repr(o.read_model_path()))
-    set_opts(llama_enhance_extra_flags="-ngl 99")
+    set_opts(prompt_enhance_extra_flags="-ngl 99")
     check("extra flags pass through", o.read_extra_flags() == "-ngl 99",
           repr(o.read_extra_flags()))
     set_opts()
     check("missing extra flags -> ''", o.read_extra_flags() == "", repr(o.read_extra_flags()))
+    # Pre-rename config files keep working via the legacy key fallback.
+    set_opts(llama_enhance_model_path="C:/models/legacy.gguf")
+    check("legacy llama_enhance_* key still read", o.read_model_path() == "C:/models/legacy.gguf",
+          repr(o.read_model_path()))
+    set_opts(prompt_enhance_parallel=4, prompt_enhance_temperature="0.8", prompt_enhance_kv="int8",
+             prompt_enhance_max_context=32768, prompt_enhance_ngl=99)
+    opts = o.read_spawn_options()
+    check("read_spawn_options maps fields", opts.parallel == 4 and opts.temperature == 0.8
+          and opts.kv == "int8" and opts.max_context == 32768 and opts.ngl == 99, repr(opts))
+    set_opts(prompt_enhance_parallel="bogus", prompt_enhance_temperature="nan")
+    opts = o.read_spawn_options()
+    check("read_spawn_options falls back on invalid values", opts.parallel == 0 and opts.temperature == 0.0, repr(opts))
 
 
 # ---------------------------------------------------------------------------
@@ -146,10 +158,10 @@ def test_spawn_wrapper_delegates_to_server_helper():
     # "model"): the wrapper must delegate to the server helper, which then
     # observes the early exit and returns None - not raise.
     _SHARED_STUB.opts = SimpleNamespace(
-        llama_enhance_server_path=sys.executable,
-        llama_enhance_model_path=str(_EXT_ROOT / "presets" / "anima.txt"),
-        llama_enhance_extra_flags="",
-        llama_enhance_startup_timeout=2,
+        prompt_enhance_server_path=sys.executable,
+        prompt_enhance_model_path=str(_EXT_ROOT / "presets" / "anima.txt"),
+        prompt_enhance_extra_flags="",
+        prompt_enhance_startup_timeout=2,
     )
     try:
         result = o.spawn_healthy_server(lines.append, label=" (test)")

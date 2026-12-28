@@ -300,7 +300,7 @@ def enhance_prompt(
     model_path: str,
     system_prompt: str,
     user_prompt: str,
-    extra_flags: str = "",
+    options=None,
     *,
     request_timeout: float = DEFAULT_REQUEST_TIMEOUT,
     startup_timeout: float | None = None,
@@ -320,7 +320,7 @@ def enhance_prompt(
 
     logger.info("llama-server user prompt: %s", user_prompt)
     sp = spawn_healthy_server(
-        server_path, model_path, extra_flags, startup_timeout=startup_timeout, engine=engine,
+        server_path, model_path, options, startup_timeout=startup_timeout, engine=engine,
     )
     if sp is None:
         return ChatResult()

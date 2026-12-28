@@ -62,6 +62,7 @@ from prompt_enhancer.server import (
     _discover_slot_count,
     _kill_server,
     _warmup_chat_endpoint,
+    SpawnOptions,
     normalize_engine,
     spawn_healthy_server,
 )
@@ -107,15 +108,15 @@ def test_preset_loading():
     return presets
 
 
-def test_command_build(server_path: str, model_path: str, extra_flags: str, engine: str = "llama"):
+def test_command_build(server_path: str, model_path: str, options: SpawnOptions, engine: str = "llama"):
     _print_header("Command Construction")
 
     port = random.choice(_PORT_RANGE)  # dummy port for dry-run display
-    cmd = _build_command(server_path, model_path, port, extra_flags, engine=engine)
+    cmd = _build_command(server_path, model_path, port, options, engine=engine)
 
     print(f"\n  Binary:        {cmd[0]}")
     print(f"  Model:         {model_path}")
-    print(f"  Extra flags:   {extra_flags or '(none)'}")
+    print(f"  Options:       {options}")
 
     print("\n  Full command (shell):")
     print(f"    {' '.join(cmd)}")
@@ -164,7 +165,7 @@ def test_single(
     model_path: str,
     system_prompt: str,
     user_prompt: str,
-    extra_flags: str,
+    options: SpawnOptions,
     request_timeout: float = 120,
     startup_timeout: float | None = None,
     engine: str = "llama",
@@ -179,7 +180,7 @@ def test_single(
         model_path=model_path,
         system_prompt=system_prompt,
         user_prompt=user_prompt,
-        extra_flags=extra_flags,
+        options=options,
         request_timeout=request_timeout,
         startup_timeout=startup_timeout,
         engine=engine,
@@ -196,10 +197,10 @@ def test_single(
     return result
 
 
-def _start_server(server_path: str, model_path: str, extra_flags: str, startup_timeout: float | None = None, engine: str = "llama"):
+def _start_server(server_path: str, model_path: str, options: SpawnOptions, startup_timeout: float | None = None, engine: str = "llama"):
     """Start a server (with drained output pipes) and return
     (base_url, sp) or (None, None) on failure."""
-    sp = spawn_healthy_server(server_path, model_path, extra_flags, startup_timeout=startup_timeout, engine=engine)
+    sp = spawn_healthy_server(server_path, model_path, options, startup_timeout=startup_timeout, engine=engine)
     if sp is None:
         return None, None
     return sp.base_url, sp
@@ -210,7 +211,7 @@ def test_batch(
     model_path: str,
     system_prompt: str,
     user_prompts: list[str],
-    extra_flags: str,
+    options: SpawnOptions,
     request_timeout: float = 120,
     concurrency: int = 0,
     startup_timeout: float | None = None,
@@ -225,7 +226,7 @@ def test_batch(
     _print_header(f"Live Inference Test (Batch — {len(user_prompts)} prompt(s))")
 
     # Start a single server
-    base_url, server_proc = _start_server(server_path, model_path, extra_flags, startup_timeout, engine=engine)
+    base_url, server_proc = _start_server(server_path, model_path, options, startup_timeout, engine=engine)
     if not base_url:
         return None
 
@@ -316,7 +317,16 @@ def main():
                         help="Inference engine (default: llama)")
     parser.add_argument("--model", type=str, help="Path to .gguf model file (llama) or .basalt pack (basalt)")
     parser.add_argument("--server", type=str, default=None, help="Server binary path (default: basalt for --engine basalt, else llama-server)")
-    parser.add_argument("--flags", type=str, default="", help="Extra inference flags for llama-server")
+    parser.add_argument("--flags", type=str, default="", help="Extra engine flags (appended last, override the fields below)")
+    parser.add_argument("--parallel", type=int, default=0, help="Parallel requests (0 = engine default)")
+    parser.add_argument("--temperature", type=float, default=0.0, help="Sampling temperature (0 = server default)")
+    parser.add_argument("--top-p", type=float, default=0.0, help="Nucleus sampling threshold (0 = server default)")
+    parser.add_argument("--top-k", type=int, default=0, help="Sampling top-k (0 = server default)")
+    parser.add_argument("--min-p", type=float, default=0.0, help="Sampling min-p threshold (0 = server default)")
+    parser.add_argument("--max-context", type=int, default=0, help="Context size in tokens (0 = server default)")
+    parser.add_argument("--ngl", type=int, default=-1, help="GPU layers, llama only (-1 = server default)")
+    parser.add_argument("--kv", type=str, default="", help="KV cache type, basalt only (fp16, int8, nvfp4, k8v4, k8v5)")
+    parser.add_argument("--config", type=str, default="", help="Basalt config file (suppresses --model/--alias)")
     parser.add_argument("--dry-run", action="store_true", help="Build command but don't execute")
     parser.add_argument(
         "--timeout",
@@ -381,10 +391,15 @@ def main():
     # --- Command construction ---
     # test_command_build prints the command; the return value is unused here.
     args.server = args.server or ("basalt" if args.engine == "basalt" else "llama-server")
+    spawn_options = SpawnOptions(
+        parallel=args.parallel, temperature=args.temperature, top_p=args.top_p,
+        top_k=args.top_k, min_p=args.min_p, max_context=args.max_context,
+        ngl=args.ngl, kv=args.kv, config_path=args.config, extra_flags=args.flags,
+    )
     _ = test_command_build(
         server_path=args.server,
         model_path=args.model or "",
-        extra_flags=args.flags,
+        options=spawn_options,
         engine=normalize_engine(args.engine),
     )
 
@@ -413,7 +428,7 @@ def main():
             model_path=args.model,
             system_prompt=system_prompt,
             user_prompts=user_prompts,
-            extra_flags=args.flags,
+            options=spawn_options,
             request_timeout=args.timeout,
             concurrency=args.concurrency,
             startup_timeout=args.startup_timeout,
@@ -425,7 +440,7 @@ def main():
             model_path=args.model,
             system_prompt=system_prompt,
             user_prompt=user_prompts[0],
-            extra_flags=args.flags,
+            options=spawn_options,
             request_timeout=args.timeout,
             startup_timeout=args.startup_timeout,
             engine=args.engine,

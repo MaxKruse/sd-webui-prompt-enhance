@@ -1,1 +1,1 @@
-# sd-webui-llama-server-enhance
+# sd-webui-prompt-enhance

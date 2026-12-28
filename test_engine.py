@@ -22,6 +22,7 @@ from prompt_enhancer.server import (  # noqa: E402
     _discover_model_name,
     _discover_slot_count,
     _wait_for_server,
+    SpawnOptions,
     normalize_engine,
 )
 
@@ -67,19 +68,33 @@ class _FakeBasalt(BaseHTTPRequestHandler):
 
 def main() -> int:
     print("=== command build ===")
-    cmd = _build_command("C:/Dev/basalt/bin/basalt.exe", "C:/models/Muse-Glimmer-1.5-30B.basalt", 51234, "", engine="basalt")
+    cmd = _build_command("C:/Dev/basalt/bin/basalt.exe", "C:/models/Muse-Glimmer-1.5-30B.basalt", 51234, SpawnOptions(), engine="basalt")
     check("basalt uses `serve` subcommand", cmd[1] == "serve", repr(cmd))
     check("basalt passes --model", "--model" in cmd and "C:/models/Muse-Glimmer-1.5-30B.basalt" in cmd, repr(cmd))
     check("basalt aliases to file stem", "--alias" in cmd and "Muse-Glimmer-1.5-30B" in cmd, repr(cmd))
     check("basalt defaults --max-running 2", "--max-running" in cmd and cmd[cmd.index("--max-running") + 1] == "2", repr(cmd))
     check("basalt sets port/host", "--port" in cmd and "51234" in cmd and "--host" in cmd, repr(cmd))
     check("basalt has no llama-only flags", "--no-ui" not in cmd and "-m" not in cmd and "-c" not in cmd, repr(cmd))
-    cmd = _build_command("basalt", "m.basalt", 51234, "--max-running 8 --alias custom --kv int8", engine="basalt")
+    cmd = _build_command("basalt", "m.basalt", 51234, SpawnOptions(extra_flags="--max-running 8 --alias custom --kv int8"), engine="basalt")
     check("user --max-running/--alias win", cmd.count("--max-running") == 1 and "8" in cmd and cmd.count("--alias") == 1 and "custom" in cmd, repr(cmd))
-    cmd = _build_command("basalt", "m.basalt", 51234, "--config cfg.json", engine="basalt")
-    check("--config suppresses --model/--alias", "--model" not in cmd and "--alias" not in cmd, repr(cmd))
-    cmd = _build_command("llama-server", "m.gguf", 51234, "")
+    cmd = _build_command("basalt", "m.basalt", 51234, SpawnOptions(extra_flags="--config cfg.json"), engine="basalt")
+    check("--config flag suppresses --model/--alias", "--model" not in cmd and "--alias" not in cmd, repr(cmd))
+    cmd = _build_command("basalt", "m.basalt", 51234, SpawnOptions(config_path="cfg.json"), engine="basalt")
+    check("config_path field suppresses --model/--alias", "--model" not in cmd and "--alias" not in cmd and "--config" in cmd, repr(cmd))
+    cmd = _build_command("basalt", "m.basalt", 51234, SpawnOptions(parallel=4, kv="int8", temperature=0.8, max_context=32768), engine="basalt")
+    check("basalt fields map to flags", "--max-running" in cmd and cmd[cmd.index("--max-running") + 1] == "4"
+          and cmd[cmd.index("--kv") + 1] == "int8" and cmd[cmd.index("--temperature") + 1] == "0.8"
+          and cmd[cmd.index("--max-context") + 1] == "32768", repr(cmd))
+    cmd = _build_command("basalt", "m.basalt", 51234, SpawnOptions(parallel=4, extra_flags="--max-running 9"), engine="basalt")
+    check("extra_flags --max-running beats parallel field", cmd.count("--max-running") == 1 and cmd[cmd.index("--max-running") + 1] == "9", repr(cmd))
+    cmd = _build_command("llama-server", "m.gguf", 51234, SpawnOptions())
     check("llama command unchanged", cmd[:4] == ["llama-server", "-m", "m.gguf", "--port"], repr(cmd))
+    cmd = _build_command("llama-server", "m.gguf", 51234, SpawnOptions(parallel=3, ngl=99, temperature=0.7, max_context=16384))
+    check("llama fields map to flags", "--parallel" in cmd and cmd[cmd.index("--parallel") + 1] == "3"
+          and "-ngl" in cmd and cmd[cmd.index("-ngl") + 1] == "99"
+          and cmd[cmd.index("-c") + 1] == "16384" and cmd[cmd.index("--temp") + 1] == "0.7", repr(cmd))
+    cmd = _build_command("llama-server", "m.gguf", 51234, SpawnOptions(kv="int8", config_path="cfg.json"))
+    check("basalt-only fields ignored by llama", "--kv" not in cmd and "--config" not in cmd, repr(cmd))
     check("normalize_engine", normalize_engine("Basalt") == "basalt" and normalize_engine("bogus") == "llama")
 
     print("=== payload ===")

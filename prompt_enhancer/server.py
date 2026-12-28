@@ -18,6 +18,7 @@ import socket
 import subprocess
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock, Thread
 from urllib import error, request
@@ -94,31 +95,74 @@ def _user_set_ctx(flags_list: list[str]) -> bool:
     return False
 
 
+@dataclass
+class SpawnOptions:
+    """Structured inference settings, one per Settings field.
+
+    A field left at its sentinel (0 for numbers, "" for strings, -1 for
+    ngl) means "unset": the engine default applies. An explicit flag in
+    ``extra_flags`` always wins over the corresponding field, so power
+    users can still override from the escape hatch. Engine-specific
+    fields are ignored by the other engine (ngl is llama-only, kv and
+    config_path are basalt-only).
+    """
+
+    parallel: int = 0        # llama --parallel / basalt --max-running; 0 = engine default
+    temperature: float = 0.0  # 0 = unset
+    top_p: float = 0.0        # 0 = unset
+    top_k: int = 0            # 0 = unset
+    min_p: float = 0.0        # 0 = unset
+    max_context: int = 0      # llama -c / basalt --max-context; 0 = unset
+    ngl: int = -1             # llama -ngl only; -1 = unset
+    kv: str = ""              # basalt --kv only (fp16, int8, nvfp4, k8v4, k8v5)
+    config_path: str = ""     # basalt --config only; suppresses --model/--alias
+    extra_flags: str = ""
+
+
+def _add_field(cmd: list[str], user_flags: list[str], names: tuple[str, ...], flag: str, value) -> None:
+    """Append ``flag value`` unless the user already set one of ``names`` in extra_flags."""
+    if value is not None and value != "" and value != 0 and value != -1 and not _user_set_flag(user_flags, *names):
+        cmd.extend([flag, str(value)])
+
+
 def _build_command(
     server_path: str,
     model_path: str,
     port: int,
-    extra_flags: str,
+    options: SpawnOptions | None = None,
     engine: str = ENGINE_LLAMA,
 ) -> list[str]:
     """Build the full server command list for the given engine."""
     import shlex
 
-    user_flags = shlex.split(extra_flags) if extra_flags else []
+    options = options or SpawnOptions()
+    user_flags = shlex.split(options.extra_flags) if options.extra_flags else []
 
     if normalize_engine(engine) == ENGINE_BASALT:
         # `basalt serve --model <pack.basalt> --alias <name> --port P
         # --max-running N` (Basalt docs). --config supplies its own model
         # list, so don't add --model/--alias when the user passed one.
         cmd = [server_path, "serve", "--port", str(port), "--host", "127.0.0.1"]
-        if not _user_set_flag(user_flags, "--config"):
+        if options.config_path and not _user_set_flag(user_flags, "--config"):
+            cmd.extend(["--config", options.config_path])
+        elif not _user_set_flag(user_flags, "--config"):
             cmd.extend(["--model", model_path])
             if not _user_set_flag(user_flags, "--alias"):
                 cmd.extend(["--alias", Path(model_path).stem])
         # Default to 2 parallel requests (Basalt's own default is 1, which
-        # would serialize every bucket); user --max-running wins.
-        if not _user_set_flag(user_flags, "--max-running"):
+        # would serialize every bucket); field and user flag both win.
+        if _user_set_flag(user_flags, "--max-running"):
+            pass
+        elif options.parallel > 0:
+            cmd.extend(["--max-running", str(options.parallel)])
+        else:
             cmd.extend(["--max-running", "2"])
+        _add_field(cmd, user_flags, ("--max-context",), "--max-context", options.max_context)
+        _add_field(cmd, user_flags, ("--kv",), "--kv", options.kv)
+        _add_field(cmd, user_flags, ("--temperature", "--temp"), "--temperature", options.temperature)
+        _add_field(cmd, user_flags, ("--top-p",), "--top-p", options.top_p)
+        _add_field(cmd, user_flags, ("--top-k",), "--top-k", options.top_k)
+        _add_field(cmd, user_flags, ("--min-p",), "--min-p", options.min_p)
         cmd.extend(user_flags)
         return cmd
 
@@ -131,9 +175,15 @@ def _build_command(
         "--no-warmup",   # skip empty warmup run
     ]
 
-    # Only set a default context size if the user didn't specify one
+    # Only set a context size if the user didn't specify one
     if not _user_set_ctx(user_flags):
-        cmd.extend(["-c", "32000"])
+        cmd.extend(["-c", str(options.max_context)] if options.max_context > 0 else ["-c", "32000"])
+    _add_field(cmd, user_flags, ("--parallel",), "--parallel", options.parallel)
+    _add_field(cmd, user_flags, ("-ngl", "--ngl"), "-ngl", options.ngl)
+    _add_field(cmd, user_flags, ("--temperature", "--temp"), "--temp", options.temperature)
+    _add_field(cmd, user_flags, ("--top-p",), "--top-p", options.top_p)
+    _add_field(cmd, user_flags, ("--top-k",), "--top-k", options.top_k)
+    _add_field(cmd, user_flags, ("--min-p",), "--min-p", options.min_p)
 
     cmd.extend(user_flags)
 
@@ -265,7 +315,7 @@ def spawn_server(
     server_path: str,
     model_path: str,
     port: int,
-    extra_flags: str,
+    options: SpawnOptions | None = None,
     on_stderr=None,
     engine: str = ENGINE_LLAMA,
 ) -> _ServerProcess:
@@ -274,7 +324,7 @@ def spawn_server(
     Raises FileNotFoundError if the binary is not found, or an OSError
     subclass if the process cannot be created.
     """
-    cmd = _build_command(server_path, model_path, port, extra_flags, engine=engine)
+    cmd = _build_command(server_path, model_path, port, options, engine=engine)
     logger.info("%s command: %s", normalize_engine(engine), " ".join(cmd))
 
     creationflags = 0
@@ -336,7 +386,7 @@ def _await_health(
 def spawn_healthy_server(
     server_path: str,
     model_path: str,
-    extra_flags: str,
+    options: SpawnOptions | None = None,
     *,
     startup_timeout: float | None = None,
     on_stderr=None,
@@ -367,7 +417,7 @@ def spawn_healthy_server(
 
     engine = normalize_engine(engine)
     try:
-        sp = spawn_server(server_path, model_path, port, extra_flags, on_stderr=on_stderr, engine=engine)
+        sp = spawn_server(server_path, model_path, port, options, on_stderr=on_stderr, engine=engine)
     except FileNotFoundError:
         logger.error("%s not found at: %s", engine, server_path)
         print(f"  FAILED: {engine} not found at: {server_path}")

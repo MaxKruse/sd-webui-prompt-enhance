@@ -1,4 +1,4 @@
-"""Startup dependency installer for sd-webui-llama-server-enhance.
+"""Startup dependency installer for sd-webui-prompt-enhance.
 
 Forge runs this file at startup: modules/launch_utils.py
 run_extensions_installers() executes each extension's install.py with the
@@ -56,7 +56,7 @@ def install() -> None:
         try:
             # Quoted: launch_utils.run() executes via shell=True, so an
             # unquoted '<'/'>' in the spec would be a shell redirect.
-            launch.run_pip(f'install "{spec}"', "requirements for sd-webui-llama-server-enhance")
+            launch.run_pip(f'install "{spec}"', "requirements for sd-webui-prompt-enhance")
         except Exception as exc:
             print(f"Failed to install {spec}; the extension stays disabled until it is installed manually: {exc}")
 

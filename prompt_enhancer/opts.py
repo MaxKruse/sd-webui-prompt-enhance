@@ -24,6 +24,7 @@ from prompt_enhancer.prompts import assemble_system_prompt
 # call itself (TypeError) instead of the server.py helper.
 from prompt_enhancer.server import (
     _SERVER_STARTUP_TIMEOUT,
+    SpawnOptions,
     normalize_engine,
 )
 from prompt_enhancer.server import (
@@ -31,6 +32,31 @@ from prompt_enhancer.server import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _get_opt(new_key: str, default=None):
+    """Read a setting by its current key, falling back to the pre-rename
+    ``llama_enhance_*`` key so existing config files keep their values."""
+    value = getattr(shared.opts, new_key, None)
+    if value is not None:
+        return value
+    legacy = "llama_enhance_" + new_key.removeprefix("prompt_enhance_")
+    if legacy != new_key:
+        return getattr(shared.opts, legacy, default)
+    return default
+
+
+def _coerce_number(value, default, option_name: str):
+    """Coerce a numeric setting, falling back to the default when invalid."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        logger.warning("Invalid %s value %r - falling back to %s", option_name, value, default)
+        return default
+    if not math.isfinite(number):
+        logger.warning("Invalid %s value %r (must be finite) - falling back to %s", option_name, value, default)
+        return default
+    return int(number) if isinstance(default, int) else number
 
 
 def _coerce_timeout(value, default: float, option_name: str) -> float:
@@ -61,43 +87,62 @@ def _coerce_timeout(value, default: float, option_name: str) -> float:
 def read_request_timeout() -> float:
     """Read the per-request LLM timeout from settings (seconds)."""
     return _coerce_timeout(
-        getattr(shared.opts, "llama_enhance_timeout", DEFAULT_REQUEST_TIMEOUT),
+        _get_opt("prompt_enhance_timeout", DEFAULT_REQUEST_TIMEOUT),
         DEFAULT_REQUEST_TIMEOUT,
-        "llama_enhance_timeout",
+        "prompt_enhance_timeout",
     )
 
 
 def read_startup_timeout() -> float:
     """Read the server startup timeout from settings (seconds)."""
     return _coerce_timeout(
-        getattr(shared.opts, "llama_enhance_startup_timeout", _SERVER_STARTUP_TIMEOUT),
+        _get_opt("prompt_enhance_startup_timeout", _SERVER_STARTUP_TIMEOUT),
         _SERVER_STARTUP_TIMEOUT,
-        "llama_enhance_startup_timeout",
+        "prompt_enhance_startup_timeout",
     )
 
 
 def read_engine() -> str:
     """The inference engine: 'basalt' or 'llama' (default for anything else)."""
-    return normalize_engine(getattr(shared.opts, "llama_enhance_engine", "llama"))
+    return normalize_engine(_get_opt("prompt_enhance_engine", "llama"))
 
 
 def read_server_path() -> str:
     """The server binary path; defaults to 'basalt' for the basalt engine,
     'llama-server' otherwise (both from PATH)."""
-    explicit = getattr(shared.opts, "llama_enhance_server_path", "") or ""
+    explicit = _get_opt("prompt_enhance_server_path", "") or ""
     if explicit:
         return explicit
     return "basalt" if read_engine() == "basalt" else "llama-server"
 
 
 def read_model_path() -> str:
-    """The configured .gguf model path ("" if unset)."""
-    return getattr(shared.opts, "llama_enhance_model_path", "") or ""
+    """The configured model path (.gguf or .basalt; "" if unset)."""
+    return _get_opt("prompt_enhance_model_path", "") or ""
 
 
 def read_extra_flags() -> str:
-    """Extra llama-server flags from settings."""
-    return getattr(shared.opts, "llama_enhance_extra_flags", "") or ""
+    """Extra engine flags from settings."""
+    return _get_opt("prompt_enhance_extra_flags", "") or ""
+
+
+def read_spawn_options() -> SpawnOptions:
+    """Build SpawnOptions from the structured Settings fields."""
+    def num(key, default):
+        return _coerce_number(_get_opt(key, default), default, key)
+
+    return SpawnOptions(
+        parallel=max(0, num("prompt_enhance_parallel", 0)),
+        temperature=max(0.0, num("prompt_enhance_temperature", 0.0)),
+        top_p=max(0.0, num("prompt_enhance_top_p", 0.0)),
+        top_k=max(0, num("prompt_enhance_top_k", 0)),
+        min_p=max(0.0, num("prompt_enhance_min_p", 0.0)),
+        max_context=max(0, num("prompt_enhance_max_context", 0)),
+        ngl=num("prompt_enhance_ngl", -1),
+        kv=_get_opt("prompt_enhance_kv", "") or "",
+        config_path=_get_opt("prompt_enhance_config_path", "") or "",
+        extra_flags=read_extra_flags(),
+    )
 
 
 def read_dp_separators() -> tuple[str, str, str]:
@@ -152,7 +197,7 @@ def spawn_healthy_server(on_debug, label: str = ""):
     return _spawn_server_impl(
         read_server_path(),
         read_model_path(),
-        read_extra_flags(),
+        read_spawn_options(),
         startup_timeout=read_startup_timeout(),
         on_stderr=_on_stderr,
         on_debug=on_debug,
