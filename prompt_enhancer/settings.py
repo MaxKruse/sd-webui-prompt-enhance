@@ -38,14 +38,19 @@ def on_ui_settings():
     _add("prompt_enhance_parallel", 0,
          "Parallel requests: Max concurrent requests (llama --parallel / basalt --max-running). 0 = engine default",
          section=section)
+    # Floats need an explicit component: the host only auto-detects
+    # str/int/bool defaults and raises "bad options item type" otherwise.
     _add("prompt_enhance_temperature", 0.0,
-         "Temperature: Sampling temperature. 0 = server default", section=section)
+         "Temperature: Sampling temperature. 0 = server default",
+         component=gr.Number, component_args={"precision": 2}, section=section)
     _add("prompt_enhance_top_p", 0.0,
-         "Top-p: Nucleus sampling threshold. 0 = server default", section=section)
+         "Top-p: Nucleus sampling threshold. 0 = server default",
+         component=gr.Number, component_args={"precision": 2}, section=section)
     _add("prompt_enhance_top_k", 0,
          "Top-k: Sampling top-k. 0 = server default", section=section)
     _add("prompt_enhance_min_p", 0.0,
-         "Min-p: Sampling min-p threshold. 0 = server default", section=section)
+         "Min-p: Sampling min-p threshold. 0 = server default",
+         component=gr.Number, component_args={"precision": 2}, section=section)
     _add("prompt_enhance_max_context", 0,
          "Max context: Context size in tokens (llama -c / basalt --max-context). 0 = server default",
          section=section)
