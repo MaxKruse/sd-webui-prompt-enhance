@@ -58,12 +58,12 @@ _ENHANCE_LOCK = threading.Lock()
 
 
 def _spawn_healthy_server(label: str = ""):
-    """Start llama-server (settings + debug log wired in) and wait for health."""
+    """Start the engine server (settings + debug log wired in) and wait for health."""
     return _opts.spawn_healthy_server(_DEBUG_LOG.write, label=label)
 
 
 def _free_gpu_memory():
-    """Unload all SD models from GPU to free VRAM for llama-server.
+    """Unload all SD models from GPU to free VRAM for the engine server.
 
     Best-effort: the backend module is Forge-specific, so on other WebUI forks
     this logs a warning instead of crashing the whole generation.
@@ -74,14 +74,14 @@ def _free_gpu_memory():
         memory_management.unload_all_models()
         memory_management.soft_empty_cache(force=True)
         gc.collect()
-        _DEBUG_LOG.write("  GPU memory freed for llama-server")
+        _DEBUG_LOG.write("  GPU memory freed for engine server")
     except Exception:
         logger.warning("Could not unload SD models from GPU (non-Forge install?)", exc_info=True)
         _DEBUG_LOG.write("  WARNING: could not free GPU memory (backend module unavailable)")
 
 
 class PromptEnhance(scripts.Script):
-    """Enhance positive prompts through a local LLM (llama-server)."""
+    """Enhance positive prompts through a local LLM server (llama-server or basalt)."""
 
     # NOTE: sorting_priority only orders this always-visible UI accordion
     # section - it does NOT control process() call order. Forge invokes
@@ -275,17 +275,17 @@ class PromptEnhance(scripts.Script):
             _DEBUG_LOG.write("  → disabled, skipping")
             return
 
-        # One transient llama-server at a time: if a server test (or another
+        # One transient server at a time: if a server test (or another
         # enhancement) holds the lock, skip this generation instead of
         # spawning a second server next to it (VRAM).
         if not _ENHANCE_LOCK.acquire(blocking=False):
-            msg = "  Llama Enhance: skipping - an enhancement or server test is already running (one llama-server at a time)"
+            msg = "  Prompt Enhance: skipping - an enhancement or server test is already running (one server at a time)"
             print(msg)
             _DEBUG_LOG.write("  → enhancement skipped: another enhancement or server test is in progress")
             return
 
         try:
-            # Free GPU memory before starting llama-server so it has room for its model
+            # Free GPU memory before starting the server so it has room for its model
             _free_gpu_memory()
 
             # Resolve preset + model path, build the flow context, run the mode

@@ -235,7 +235,7 @@ def run_per_image(ctx: FlowContext, prompts: list[str], negatives: list[str]) ->
         ctx.kill(sp)
         stderr_tail = sp.stderr_tail(3000)
         if stderr_tail.strip():
-            ctx.log(f"  llama-server stderr (last 3000 chars):\n{stderr_tail}")
+            ctx.log(f"  {sp.engine} stderr (last 3000 chars):\n{stderr_tail}")
 
 
 def _prepare_session(ctx: FlowContext, sp: _ServerProcess, num_prompts: int) -> tuple[str, int]:

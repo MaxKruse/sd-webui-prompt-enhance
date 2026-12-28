@@ -183,18 +183,18 @@ def build_system_prompts(
 
 
 def spawn_healthy_server(on_debug, label: str = ""):
-    """Start llama-server and wait until it becomes healthy.
+    """Start the engine server and wait until it becomes healthy.
 
     Wires in the WebUI-specific bits: the user-configured startup timeout
     and the debug-log sink (server stderr streamed in as
-    ``[llama-server]`` lines, plus the same diagnostic lines the helper
+    ``[<engine>]`` lines, plus the same diagnostic lines the helper
     prints). Returns the server handle, or None on failure (already killed).
     """
 
     def _on_stderr(chunk: str):
         for line in chunk.rstrip("\n").split("\n"):
             if line.strip():
-                on_debug(f"  [llama-server] {line}")
+                on_debug(f"  [{read_engine()}] {line}")
 
     return _spawn_server_impl(
         read_server_path(),

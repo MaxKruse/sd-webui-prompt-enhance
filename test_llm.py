@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Standalone test for the llama-server prompt enhancement pipeline.
+"""Standalone test for the prompt enhancement pipeline (llama-server or basalt).
 
 Usage:
     python test_llm.py [OPTIONS]
@@ -143,7 +143,7 @@ def test_binary_exists(server_path: str):
         return True
 
     print(f"  NOT FOUND: {server_path}")
-    print("  Check that llama-server exists at that path or is in your PATH.")
+    print("  Check that the server binary exists at that path or is in your PATH.")
     return False
 
 
@@ -285,7 +285,7 @@ def test_batch(
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Test the llama-server prompt enhancement pipeline.",
+        description="Test the prompt enhancement pipeline (llama-server or basalt).",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(

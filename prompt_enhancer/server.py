@@ -315,6 +315,11 @@ class _ServerProcess:
         return self._stderr_drainer.tail(max_chars)
 
 
+def _engine_label(engine: str) -> str:
+    """User-facing server name for the engine: 'basalt' or 'llama-server'."""
+    return "basalt" if normalize_engine(engine) == ENGINE_BASALT else "llama-server"
+
+
 def spawn_server(
     server_path: str,
     model_path: str,
@@ -341,8 +346,9 @@ def spawn_server(
         stderr=subprocess.PIPE,
         creationflags=creationflags,
     )
-    logger.info("llama-server started (pid=%s, port=%s)", proc.pid, port)
-    print(f"  Started llama-server (pid={proc.pid}, port={port})")
+    label = _engine_label(engine)
+    logger.info("%s started (pid=%s, port=%s)", label, proc.pid, port)
+    print(f"  Started {label} (pid={proc.pid}, port={port})")
 
     sp = _ServerProcess(proc, port, on_stderr=on_stderr, engine=engine)
     sp.start_drainers()
@@ -374,10 +380,11 @@ def _await_health(
         emit(f"  → server health check failed after {elapsed:.1f}s")
         stderr_tail = sp.stderr_tail(3000)
         if stderr_tail.strip():
-            emit(f"  llama-server stderr (last 3000 chars):\n{stderr_tail}")
+            label = _engine_label(sp.engine)
+            emit(f"  {label} stderr (last 3000 chars):\n{stderr_tail}")
             print(f"  Server stderr (last 500 chars):\n{stderr_tail[-500:]}")
             if log_stderr_to_console:
-                logger.warning("llama-server stderr (last 2000 chars):\n%s", stderr_tail[-2000:])
+                logger.warning("%s stderr (last 2000 chars):\n%s", label, stderr_tail[-2000:])
         _kill_server(sp)
         return False
 
@@ -416,10 +423,11 @@ def spawn_healthy_server(
         if on_debug is not None:
             on_debug(line)
 
-    print(f"\n  Running llama-server (model: {model_name}, port: {port}){label}...")
-    _emit(f"  Running llama-server (model: {model_name}, port: {port}){label}...")
-
     engine = normalize_engine(engine)
+    label_text = _engine_label(engine)
+    print(f"\n  Running {label_text} (model: {model_name}, port: {port}){label}...")
+    _emit(f"  Running {label_text} (model: {model_name}, port: {port}){label}...")
+
     try:
         sp = spawn_server(server_path, model_path, port, options, on_stderr=on_stderr, engine=engine)
     except FileNotFoundError:
@@ -444,22 +452,23 @@ def _kill_server(sp: _ServerProcess | None):
         return
 
     pid = sp.pid
-    logger.info("Killing llama-server (pid=%s)...", pid)
-    print(f"  Killing llama-server (pid={pid})...")
+    label = _engine_label(sp.engine)
+    logger.info("Killing %s (pid=%s)...", label, pid)
+    print(f"  Killing {label} (pid={pid})...")
     try:
         sp.proc.terminate()
         try:
             sp.proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
-            logger.warning("llama-server (pid=%s) did not terminate, sending SIGKILL", pid)
+            logger.warning("%s (pid=%s) did not terminate, sending SIGKILL", label, pid)
             sp.proc.kill()
             sp.proc.wait(timeout=3)
     except Exception:
-        logger.exception("Error stopping llama-server")
+        logger.exception("Error stopping %s", label)
     finally:
         sp.stop_drainers()
-        logger.info("llama-server (pid=%s) stopped.", pid)
-        print(f"  llama-server (pid={pid}) stopped.")
+        logger.info("%s (pid=%s) stopped.", label, pid)
+        print(f"  {label} (pid={pid}) stopped.")
 
 
 def _discover_model_name(base_url: str, engine: str = ENGINE_LLAMA) -> str:
